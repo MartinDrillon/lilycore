@@ -444,6 +444,7 @@ class FenetreLilycore:
         self.ornements_var = tk.BooleanVar(master=root, value=True)
         self.agrements_var = tk.BooleanVar(master=root, value=False)
         self.inverser_armure_var = tk.BooleanVar(master=root, value=True)
+        self.liaisons_var = tk.BooleanVar(master=root, value=True)
         self.compiler_var = tk.BooleanVar(master=root, value=True)
         self.cache_var = tk.BooleanVar(master=root, value=True)
         self.regles_var = tk.StringVar(
@@ -589,9 +590,17 @@ class FenetreLilycore:
             ttk.Checkbutton(
                 options, text=texte, variable=variable
             ).grid(row=1, column=colonne, sticky="w", padx=(0, 16), pady=(4, 0))
+        for colonne, (texte, variable) in enumerate(
+            [
+                ("Liaisons de tenue (crochets)", self.liaisons_var),
+            ]
+        ):
+            ttk.Checkbutton(
+                options, text=texte, variable=variable
+            ).grid(row=2, column=colonne, sticky="w", padx=(0, 16), pady=(4, 0))
 
         ligne_regles = ttk.Frame(options)
-        ligne_regles.grid(row=2, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        ligne_regles.grid(row=3, column=0, columnspan=3, sticky="ew", pady=(8, 0))
         options.columnconfigure(2, weight=1)
         ttk.Label(ligne_regles, text="Fichier de règles").pack(side="left")
         ttk.Entry(
@@ -993,6 +1002,8 @@ class FenetreLilycore:
             options["inverser_armure"] = bool(
                 self.inverser_armure_var.get()
             )
+        if self._executeur_accepte_parametre("liaisons"):
+            options["liaisons"] = bool(self.liaisons_var.get())
         # Les objets tkinter (Variables, widgets) ne doivent être finalisés que
         # sur le thread Tk : un ramassage de cycles déclenché par le thread de
         # travail appellerait Tcl hors thread et peut corrompre le processus.

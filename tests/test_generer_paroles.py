@@ -993,6 +993,7 @@ def _generer_et_compiler(
     regles_path: Path | None = None,
     agrements: bool = False,
     inverser_armure: bool = True,
+    liaisons: bool = True,
 ) -> tuple[gp.Extraction, list[gp.Evenement], gp.Compilation, str, str]:
     source = tmp_path / f"{nom}.ly"
     source.write_text(source_texte, encoding="utf-8")
@@ -1005,6 +1006,7 @@ def _generer_et_compiler(
         regles,
         agrements=agrements,
         inverser_armure=inverser_armure,
+        liaisons=liaisons,
     )
     bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
     sortie = gp.generer_lilycore(
@@ -4322,3 +4324,525 @@ def test_agrements_aftergrace(tmp_path: Path, agrements: bool) -> None:
         assert "\\lower #0.4" in bloc
     else:
         assert "\\grace { \\skip 8 }" in bloc
+
+
+# ---------------------------------------------------------------------------
+# 14. Annotations visuelles : liaisons de tenue (crochets vectoriels)
+# ---------------------------------------------------------------------------
+
+
+def _note_liee(
+    moment: Fraction,
+    duree: Fraction,
+    son_duree: Fraction,
+    midi: int,
+    *,
+    voice: str = "v1",
+    staff: str = "s1",
+    est_liee_depart: bool = True,
+) -> gp.Note:
+    n = note(
+        midi,
+        0,
+        0,
+        moment=moment,
+        duree=duree,
+        voice=voice,
+        staff=staff,
+    )
+    n.son_duree = son_duree
+    n.est_liee_depart = est_liee_depart
+    return n
+
+
+def test_options_annotations_et_preambule_modulaire() -> None:
+    import annotations_paroles as ap
+
+    assert gp.OptionsAnnotations().liaisons is True
+    assert gp.OptionsAnnotations().actives == ("liaisons",)
+    assert gp.OptionsAnnotations(liaisons=False).actives == ()
+
+    # Aucune couche active -> préambule strictement vide (aucun code résiduel).
+    assert ap.construire_preambule_annotations(()) == ""
+    assert ap.couches_requises_pour_blocs(['parolesAuto = \\lyricmode { "a"4 "b"4 }']) == ()
+    assert ap.couches_requises_pour_blocs(
+        ['parolesAuto = \\lyricmode { \\lcTieStart #1 #1 #\'single "" "a" "a"2 }']
+    ) == ("liaisons",)
+
+    preambule = ap.construire_preambule_annotations(("liaisons",))
+    assert gp.MARQUEUR_ANNOTATIONS_DEBUT in preambule
+    assert gp.MARQUEUR_ANNOTATIONS_FIN in preambule
+    assert "lc-lyric-annotations-engraver" in preambule
+    assert "lc-register-annotation-layer!" in preambule
+    assert "lc-tie-thickness-factor 0.55" in preambule
+    assert "lc-tie-outer-factor (/ 5 3)" in preambule
+    assert "bracket-flare '(0 . 0)" in preambule
+
+    # Suppression idempotente du préambule (LF et CRLF).
+    source = '\\version "2.26.0"\n\nparolesAuto = \\lyricmode { "a"1 }\n'
+    avec = '\\version "2.26.0"\n\n' + preambule.rstrip("\n") + '\n\nparolesAuto = \\lyricmode { "a"1 }\n'
+    assert ap.retirer_preambule_annotations(avec) == source
+    assert ap.retirer_preambule_annotations(avec.replace("\n", "\r\n")) == source.replace(
+        "\n", "\r\n"
+    )
+    assert ap.retirer_preambule_annotations(source) == source
+
+    with pytest.raises(ValueError, match="couche d'annotations inconnue"):
+        ap.construire_preambule_annotations(("inconnue",))
+
+
+def test_calculer_liaisons_slots_chevauchements_et_debordement() -> None:
+    # 5 liaisons qui se chevauchent :
+    # - A : [0, 1]      -> slot 1 (bas std)
+    # - B : [1/4, 3/4]  -> slot 2 (haut std)
+    # - C : [1/2, 5/4]  -> slot 3 (bas +2/3)
+    # - D : [1/2, 3/2]  -> slot 4 (haut +2/3)
+    # - E : [1/2, 1]    -> 5e simultanée -> ignorée sans erreur
+    # - F : [3/4, 5/4]  -> B est libéré à 3/4 -> récupère slot 2 !
+    # - G : [1, 3/2]    -> A est libéré à 1   -> récupère slot 1 !
+    nA = _note_liee(Fraction(0), Fraction(1, 2), Fraction(1), 60, voice="v1")
+    nB = _note_liee(Fraction(1, 4), Fraction(1, 4), Fraction(1, 2), 62, voice="v2")
+    nC = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(3, 4), 64, voice="v3")
+    nD = _note_liee(Fraction(1, 2), Fraction(1, 2), Fraction(1), 65, voice="v4")
+    nE = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(1, 2), 67, voice="v5")
+    nF = _note_liee(Fraction(3, 4), Fraction(1, 4), Fraction(1, 2), 69, voice="v2")
+    nG = _note_liee(Fraction(1), Fraction(1, 4), Fraction(1, 2), 71, voice="v1")
+
+    attaques_items = [
+        (Fraction(0), [gp.ItemGroupe(60, "A", None, (nA,))]),
+        (Fraction(1, 4), [gp.ItemGroupe(62, "B", None, (nB,))]),
+        (
+            Fraction(1, 2),
+            [
+                gp.ItemGroupe(64, "C", None, (nC,)),
+                gp.ItemGroupe(65, "D", None, (nD,)),
+                gp.ItemGroupe(67, "E", None, (nE,)),
+            ],
+        ),
+        (Fraction(3, 4), [gp.ItemGroupe(69, "F", None, (nF,))]),
+        (Fraction(1), [gp.ItemGroupe(71, "G", None, (nG,))]),
+    ]
+    res = gp.calculer_liaisons_tenue(
+        attaques_items, Fraction(2), "(", gp.citer_parole
+    )
+    assert res.ignorees == 1
+    assert [(l.cible_ly, l.slot, l.debut, l.fin) for l in res.liaisons] == [
+        ('"A"', 1, Fraction(0), Fraction(1)),
+        ('"B"', 2, Fraction(1, 4), Fraction(3, 4)),
+        ('"C"', 3, Fraction(1, 2), Fraction(5, 4)),
+        ('"D"', 4, Fraction(1, 2), Fraction(3, 2)),
+        ('"F"', 2, Fraction(3, 4), Fraction(5, 4)),
+        ('"G"', 1, Fraction(1), Fraction(3, 2)),
+    ]
+
+
+def test_calculer_liaisons_accord_entier_partiel_ornement_et_unisson() -> None:
+    # 1. Accord entier tenu (même fin 1/2) -> mode "chord".
+    c1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 60)
+    e1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 64)
+    g1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 67)
+
+    # 2. Accord partiel tenu avec ornement sur la note précédente -> mode "partial"
+    #    et préfixe markup incluant l'exposant bas.
+    c2 = _note_liee(
+        Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 60, est_liee_depart=False
+    )
+    e2 = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(1, 2), 64)
+    g2 = _note_liee(
+        Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 67, est_liee_depart=False
+    )
+
+    # 3. Accord où toutes les notes sont liées mais sur des durées différentes ->
+    #    deux liaisons partielles (pas "chord").
+    c3 = _note_liee(Fraction(1), Fraction(1, 4), Fraction(1, 2), 60)
+    e3 = _note_liee(Fraction(1), Fraction(1, 4), Fraction(3, 4), 64)
+
+    # 4. Unisson simultané où seule la 2e main est liée -> mode "single".
+    u_court = _note_liee(
+        Fraction(2),
+        Fraction(1, 4),
+        Fraction(1, 4),
+        60,
+        voice="v1",
+        est_liee_depart=False,
+    )
+    u_lie = _note_liee(
+        Fraction(2), Fraction(1, 4), Fraction(1, 2), 60, voice="v2"
+    )
+
+    attaques_items = [
+        (
+            Fraction(0),
+            [
+                gp.ItemGroupe(60, "u", None, (c1,)),
+                gp.ItemGroupe(64, "⥙", None, (e1,)),
+                gp.ItemGroupe(67, "r", None, (g1,)),
+            ],
+        ),
+        (
+            Fraction(1, 2),
+            [
+                gp.ItemGroupe(60, "é", "gng", (c2,)),
+                gp.ItemGroupe(64, "r", None, (e2,)),
+                gp.ItemGroupe(67, "z", None, (g2,)),
+            ],
+        ),
+        (
+            Fraction(1),
+            [
+                gp.ItemGroupe(60, "a", None, (c3,)),
+                gp.ItemGroupe(64, "b", None, (e3,)),
+            ],
+        ),
+        (
+            Fraction(2),
+            [gp.ItemGroupe(60, "s", None, (u_court, u_lie))],
+        ),
+    ]
+    res = gp.calculer_liaisons_tenue(
+        attaques_items, Fraction(3), "(", gp.citer_parole
+    )
+    assert res.ignorees == 0
+    assert len(res.liaisons) == 5
+
+    # 1. Accord entier tenu
+    assert res.liaisons[0].mode == "chord"
+    assert res.liaisons[0].slot == 1
+    assert res.liaisons[0].prefixe_ly == '""'
+    assert res.liaisons[0].cible_ly == '""'
+
+    # 2. Accord partiel après un élément orné
+    assert res.liaisons[1].mode == "partial"
+    assert res.liaisons[1].slot == 1
+    assert res.liaisons[1].prefixe_ly == (
+        '\\markup \\concat { "(" "é" \\lower #0.4 \\fontsize #-3 "gng" }'
+    )
+    assert res.liaisons[1].cible_ly == '"r"'
+
+    # 3. Accord à durées de tenue différentes -> deux crochets partiels (bas puis haut)
+    assert res.liaisons[2].mode == "partial"
+    assert res.liaisons[2].slot == 1
+    assert res.liaisons[2].prefixe_ly == '"("'
+    assert res.liaisons[2].cible_ly == '"a"'
+    assert res.liaisons[3].mode == "partial"
+    assert res.liaisons[3].slot == 2
+    assert res.liaisons[3].prefixe_ly == '"(a"'
+    assert res.liaisons[3].cible_ly == '"b"'
+
+    # 4. Unisson simultané -> mode single
+    assert res.liaisons[4].mode == "single"
+    assert res.liaisons[4].cible_ly == '"s"'
+
+
+def test_cli_option_liaisons_defaut_et_no_liaisons(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    partition = tmp_path / "demo.ly"
+    partition.write_text('\\version "2.26.0"\n', encoding="utf-8")
+    appels: list[dict] = []
+
+    def faux_executer(**kwargs):
+        appels.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(gp, "executer", faux_executer)
+    assert gp.main([str(partition)]) == 0
+    assert appels[-1]["liaisons"] is True
+
+    assert gp.main([str(partition), "--no-liaisons"]) == 0
+    assert appels[-1]["liaisons"] is False
+
+    assert gp.main([str(partition), "--liaisons"]) == 0
+    assert appels[-1]["liaisons"] is True
+
+
+@besoin_lilypond
+def test_liaisons_desactivees_fichier_strictement_propre_et_nettoyage(
+    tmp_path: Path,
+) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff {
+      \time 4/4
+      c'2 c'2 ~ |
+      c'2 d'2 |
+    }
+    \new Staff {
+      \clef bass
+      c4 d4 e4 f4 |
+      g4 a4 b4 c'4 |
+    }
+  >>
+  \layout { }
+}
+'''
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    fichier_src = tmp_path / "propre.ly"
+    fichier_src.write_text(source, encoding="utf-8")
+
+    # 1. Option désactivée : strictement aucun marqueur ni macro/engraver Scheme.
+    sortie_off = tmp_path / "propre-off-lilycore.ly"
+    res_off = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie_off,
+        compiler=True,
+        liaisons=False,
+    )
+    assert res_off.code == 0, res_off.erreur or res_off.rapport
+    assert res_off.compilation is not None and res_off.compilation.ok
+    assert not res_off.compilation.barcheck
+    texte_off = sortie_off.read_text(encoding="utf-8")
+    for interdit in (
+        "\\lcTieStart",
+        "\\lcTieStop",
+        gp.MARQUEUR_ANNOTATIONS_DEBUT,
+        gp.MARQUEUR_ANNOTATIONS_FIN,
+        "lc-lyric-annotations-engraver",
+    ):
+        assert interdit not in texte_off
+    assert "Liaisons de tenue : désactivées" in res_off.rapport
+
+    # 2. Option activée par défaut : présence des crochets + préambule Scheme.
+    sortie_on = tmp_path / "propre-on-lilycore.ly"
+    res_on = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie_on,
+        compiler=True,
+    )
+    assert res_on.code == 0, res_on.erreur or res_on.rapport
+    assert res_on.compilation is not None and res_on.compilation.ok
+    assert not res_on.compilation.barcheck
+    texte_on = sortie_on.read_text(encoding="utf-8")
+    assert "\\lcTieStart #1 #1 #'partial" in texte_on
+    assert "\\lcTieStop #1 ##f" in texte_on
+    assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte_on
+    assert "Liaisons de tenue : activées (1 liaison(s))" in res_on.rapport
+
+    # 3. Retour ON -> OFF sur le fichier déjà généré : nettoyage complet,
+    #    identique octet par octet à une génération directe avec liaisons=False.
+    sortie_nettoyee = tmp_path / "propre-nettoyee-lilycore.ly"
+    res_net = gp.traiter_fichier(
+        sortie_on,
+        regles_path=regles,
+        sortie_path=sortie_nettoyee,
+        compiler=True,
+        liaisons=False,
+    )
+    assert res_net.code == 0, res_net.erreur or res_net.rapport
+    assert sortie_nettoyee.read_text(encoding="utf-8") == texte_off
+
+    # 4. Idempotence stricte ON -> ON octet par octet.
+    sortie_on_2 = tmp_path / "propre-on-2-lilycore.ly"
+    res_on_2 = gp.traiter_fichier(
+        sortie_on,
+        regles_path=regles,
+        sortie_path=sortie_on_2,
+        compiler=True,
+        liaisons=True,
+    )
+    assert res_on_2.code == 0, res_on_2.erreur or res_on_2.rapport
+    assert sortie_on_2.read_text(encoding="utf-8") == texte_on
+
+
+@besoin_lilypond
+def test_liaisons_polyphonie_4_etages_break_et_attaques_intermediaires(
+    tmp_path: Path,
+) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff <<
+      \time 4/4
+      \new Voice = "v1" { \voiceOne c''1 ~ | \break c''2 d''2 | }
+      \new Voice = "v2" { \voiceTwo r4 a'2. ~ | a'4 g'2. | }
+    >>
+    \new Staff <<
+      \clef bass
+      \new Voice = "v3" { \voiceOne r2 f'2 ~ | f'2. e'4 | }
+      \new Voice = "v4" { \voiceTwo r2. d'4 ~ | d'1 | }
+      \new Voice = "v5" { c4 d4 e4 f4 | g4 a4 b4 c'4 | }
+    >>
+  >>
+  \layout { }
+}
+'''
+    _, evenements, compilation, bloc, texte = _generer_et_compiler(
+        tmp_path, "poly4", source, liaisons=True
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    # Toutes les 8 attaques (noires sur 2 mesures) restent visibles.
+    attaques = [e for e in evenements if e.est_attaque]
+    assert len(attaques) == 8
+    # Les 4 emplacements (1 bas, 2 haut, 3 bas +2/3, 4 haut +2/3) sont alloués.
+    slots = sorted({l.slot for e in evenements for l in e.liaisons_debut})
+    assert slots == [1, 2, 3, 4]
+    assert "\\lcTieStart #1 #1" in bloc
+    assert "\\lcTieStart #2 #2" in bloc
+    assert "\\lcTieStart #3 #3" in bloc
+    assert "\\lcTieStart #4 #4" in bloc
+    assert "lc-tie-thickness-factor 0.55" in texte
+
+
+@besoin_lilypond
+def test_liaisons_accord_entier_partiel_grace_et_silence(tmp_path: Path) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff {
+      \time 4/4
+      <c' e' g'>2 ~ <c' e' g'>2 |
+      \grace { d'8 } <c' e' g'>4 ~ e'4 r4 f'4 |
+      <c' e'>4 ~ <c' e'>4 ~ <c' e'>2 |
+    }
+    \new Staff {
+      \clef bass
+      r1 |
+      \grace { s8 } r1 |
+      r1 |
+    }
+  >>
+  \layout { }
+}
+'''
+    _, evenements, compilation, bloc, texte = _generer_et_compiler(
+        tmp_path, "accords", source, liaisons=True
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    liaisons = [l for e in evenements for l in e.liaisons_debut]
+    assert len(liaisons) == 3
+    # Mesure 1 : accord entier tenu (<c' e' g'>2 ~ <c' e' g'>2) -> mode 'chord.
+    assert liaisons[0].mode == "chord"
+    assert liaisons[0].slot == 1
+    # Fermeture sur barre suivie d'une grâce : injectée au début de \grace.
+    assert "\\grace { \\lcTieStop #1 ##t \\skip 8 }" in bloc
+    # Mesure 2 : accord partiel (seul e' est tenu) -> mode 'partial, fin sur \skip 4.
+    assert liaisons[1].mode == "partial"
+    assert liaisons[1].prefixe_ly != '""'
+    assert "\\lcTieStop #2 ##f \\skip 4" in bloc
+    # Mesure 3 : accord entier tenu en chaîne jusqu'à la fin de la partition.
+    assert liaisons[2].mode == "chord"
+    assert "\\lcTieStop #3 ##t |" in bloc
+    assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte
+    assert "erreur de programmation" not in compilation.sortie.lower()
+    assert "programming error" not in compilation.sortie.lower()
+
+
+@besoin_lilypond
+def test_liaisons_mesure_finale_incomplete_sans_erreur_programmation(
+    tmp_path: Path,
+) -> None:
+    # Mesure finale incomplète (anacrouse finale sans "|" final, comme allemande.ly)
+    # avec liaison se terminant exactement à fin_effective.
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff {
+      \time 4/4
+      c'4 ~ c'16
+    }
+    \new Staff {
+      \clef bass
+      r4 c16
+    }
+  >>
+  \layout { }
+}
+'''
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "anacrouse_fin", source, liaisons=True
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "erreur de programmation" not in compilation.sortie.lower()
+    assert "programming error" not in compilation.sortie.lower()
+    assert "\\lcTieStop #1 ##t" in bloc
+
+
+@besoin_lilypond
+def test_liaisons_debordement_plus_de_4_compile_sans_erreur(tmp_path: Path) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new Staff <<
+    \time 4/4
+    \new Voice = "v1" { c''2 ~ c''2 | }
+    \new Voice = "v2" { a'2 ~ a'2 | }
+    \new Voice = "v3" { f'2 ~ f'2 | }
+    \new Voice = "v4" { d'2 ~ d'2 | }
+    \new Voice = "v5" { c'2 ~ c'4 r4 | }
+    \new Voice = "v6" { e'2 ~ e'4 r4 | }
+  >>
+  \layout { }
+}
+'''
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    fichier_src = tmp_path / "debordement.ly"
+    fichier_src.write_text(source, encoding="utf-8")
+    sortie = tmp_path / "debordement-lilycore.ly"
+    res = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie,
+        compiler=True,
+        liaisons=True,
+    )
+    assert res.code == 0, res.erreur or res.rapport
+    assert res.compilation is not None and res.compilation.ok
+    assert not res.compilation.barcheck
+    # 6 notes liées simultanées (durées différentes -> 6 liaisons partielles) :
+    # 4 allouées sur slots 1..4, 2 ignorées sans erreur.
+    assert "4 liaison(s), 2 ignorée(s) > 4" in res.rapport
+    texte = sortie.read_text(encoding="utf-8")
+    assert texte.count("\\lcTieStart") == 4
+
+
+@besoin_lilypond
+def test_liaisons_multi_score_preambule_unique_et_idempotence(
+    tmp_path: Path,
+) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new Staff { \time 4/4 c'2 ~ c'2 | d'1 | }
+  \layout { }
+}
+\score {
+  \new Staff { \time 4/4 <c' e'>2 ~ <c' e'>2 | f'1 | }
+  \layout { }
+}
+'''
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    fichier_src = tmp_path / "multi_ties.ly"
+    fichier_src.write_text(source, encoding="utf-8")
+    sortie1 = tmp_path / "multi_ties-lilycore.ly"
+    res1 = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie1,
+        compiler=True,
+        liaisons=True,
+    )
+    assert res1.code == 0, res1.erreur or res1.rapport
+    assert res1.compilation is not None and res1.compilation.ok
+    assert not res1.compilation.barcheck
+    texte1 = sortie1.read_text(encoding="utf-8")
+    # Préambule injecté UNE seule fois au top-level, avant parolesAutoA.
+    assert texte1.count(gp.MARQUEUR_ANNOTATIONS_DEBUT) == 1
+    assert texte1.count(gp.MARQUEUR_ANNOTATIONS_FIN) == 1
+    assert texte1.index(gp.MARQUEUR_ANNOTATIONS_DEBUT) < texte1.index("parolesAutoA")
+
+    # Idempotence multi-score octet par octet.
+    sortie2 = tmp_path / "multi_ties-2-lilycore.ly"
+    res2 = gp.traiter_fichier(
+        sortie1,
+        regles_path=regles,
+        sortie_path=sortie2,
+        compiler=True,
+        liaisons=True,
+    )
+    assert res2.code == 0, res2.erreur or res2.rapport
+    assert sortie2.read_text(encoding="utf-8") == texte1
+

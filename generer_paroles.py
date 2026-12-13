@@ -33,6 +33,20 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Iterable, Sequence
 
+try:
+    import annotations_paroles as ap
+except ImportError:  # pragma: no cover - import en sous-paquet
+    from . import annotations_paroles as ap  # type: ignore[no-redef]
+
+AnnotationColonne = ap.AnnotationColonne
+ItemGroupe = ap.ItemGroupe
+LiaisonTenue = ap.LiaisonTenue
+MARQUEUR_ANNOTATIONS_DEBUT = ap.MARQUEUR_ANNOTATIONS_DEBUT
+MARQUEUR_ANNOTATIONS_FIN = ap.MARQUEUR_ANNOTATIONS_FIN
+OptionsAnnotations = ap.OptionsAnnotations
+ResultatLiaisons = ap.ResultatLiaisons
+calculer_liaisons_tenue = ap.calculer_liaisons_tenue
+
 # ---------------------------------------------------------------------------
 # Constantes
 # ---------------------------------------------------------------------------
@@ -115,6 +129,8 @@ class Note:
     tied: bool
     ordre: int = 0
     son_duree: Fraction = Fraction(0)
+    # Vrai si cette note attaquée est prolongée par au moins une liaison Tie (~).
+    est_liee_depart: bool = False
     # Noms d'articulation reçus pour cette note (ex. ``("prall",)``).
     ornements: tuple[str, ...] = ()
     # Armure active au moment de la note (degré -> altération en tons).
@@ -181,6 +197,11 @@ class Evenement:
     est_attaque: bool
     parole: str | None = None
     notes_attaque: list[Note] = field(default_factory=list)
+    items_groupe: list[ItemGroupe] = field(default_factory=list)
+    annotations: AnnotationColonne = field(default_factory=AnnotationColonne)
+    couches_annotations: tuple[str, ...] = ()
+    liaisons_debut: list[LiaisonTenue] = field(default_factory=list)
+    liaisons_ignorees: int = 0
 
 
 @dataclass
@@ -1472,22 +1493,33 @@ def _analyser_liaisons(notes: list[Note]) -> None:
     """Calcule les plages sonnantes et neutralise les notes liées (non attaquées)."""
 
     ouverts: dict[tuple[str, str, int], Note] = {}
+    ouverts_voix: dict[tuple[str, int], Note] = {}
     for note in sorted(notes, key=lambda n: (n.moment, n.grace, n.ordre)):
         note.son_duree = note.duree
+        note.est_liee_depart = False
         if note.grace != 0:
             continue
         cle = (note.staff, note.voice, note.midi)
+        cle_voix = (note.voice, note.midi)
         if note.tied:
             origine = ouverts.get(cle)
+            if origine is None:
+                # Repli inter-portées (\change Staff au sein de la même voix).
+                candidat = ouverts_voix.get(cle_voix)
+                if candidat is not None and candidat.fin_sonnante == note.moment:
+                    origine = candidat
             if origine is not None:
                 origine.son_duree += note.duree
+                origine.est_liee_depart = True
                 note.son_duree = Fraction(0)
             else:
                 # Liaison orpheline : on la traite comme une attaque défensive.
                 note.tied = False
                 ouverts[cle] = note
+                ouverts_voix[cle_voix] = note
         else:
             ouverts[cle] = note
+            ouverts_voix[cle_voix] = note
 
 
 def _parser_signature(texte: str) -> tuple[int, int]:
@@ -2033,6 +2065,95 @@ def _symbole(
     return symbole or _symbole_manquant(note, regles)
 
 
+def _composer_groupe(
+    notes: list[Note],
+    regles: Regles,
+    ornements: bool = True,
+    accidentelles: dict[tuple[str, int, int, int], Fraction] | None = None,
+    inverser_armure: bool = True,
+) -> tuple[str, list[ItemGroupe]]:
+    """Compose la syllabe LilyPond d'un instant d'attaque et ses éléments ordonnés.
+
+    Chaque élément :class:`ItemGroupe` représente une hauteur MIDI distincte
+    dans l'ordre exact d'affichage, avec toutes les notes de cette hauteur
+    (unissons simultanés regroupés) pour permettre aux couches d'annotations
+    (ex. liaisons de tenue) d'ancrer précisément chaque symbole.
+    """
+
+    if not notes:
+        return "", []
+
+    ordre = sorted(
+        notes,
+        key=lambda n: (
+            n.midi if regles.ordre_groupe == "grave_aigu" else -n.midi,
+            n.voice,
+            n.staff,
+        ),
+    )
+    notes_par_midi: dict[int, list[Note]] = {}
+    ordre_midis: list[int] = []
+    for note in ordre:
+        if note.midi not in notes_par_midi:
+            notes_par_midi[note.midi] = []
+            ordre_midis.append(note.midi)
+        notes_par_midi[note.midi].append(note)
+
+    items: list[ItemGroupe] = []
+    for midi in ordre_midis:
+        groupe_notes = notes_par_midi[midi]
+        note = groupe_notes[0]
+        regle = _regle_ornement(note, regles) if ornements else None
+        if regle is not None:
+            cible = note_decalee(note, regle.principal, accidentelles)
+            principal = _symbole(cible, regles, inverser_armure)
+            suite_symboles = [
+                _symbole(
+                    note_decalee(note, delta, accidentelles),
+                    regles,
+                    inverser_armure,
+                )
+                for delta in regle.suite
+            ]
+            suite = "".join(suite_symboles) if suite_symboles else None
+        else:
+            principal = _symbole(note, regles, inverser_armure)
+            suite = None
+        items.append(
+            ItemGroupe(
+                midi=midi,
+                principal=principal,
+                suite=suite,
+                notes=tuple(groupe_notes),
+            )
+        )
+
+    if not any(item.suite is not None for item in items):
+        symboles = [item.principal for item in items]
+        if len(symboles) == 1:
+            return citer_parole(symboles[0]), items
+        return (
+            citer_parole(
+                f"{regles.groupe_debut}{''.join(symboles)}{regles.groupe_fin}"
+            ),
+            items,
+        )
+
+    fragments: list[str] = []
+    with_delimiteurs = len(items) > 1
+    if with_delimiteurs:
+        fragments.append(citer_parole(regles.groupe_debut))
+    for item in items:
+        fragments.append(citer_parole(item.principal))
+        if item.suite is not None:
+            fragments.append(
+                f"\\lower #0.4 \\fontsize #-3 {citer_parole(item.suite)}"
+            )
+    if with_delimiteurs:
+        fragments.append(citer_parole(regles.groupe_fin))
+    return "\\markup \\concat { " + " ".join(fragments) + " }", items
+
+
 def formater_groupe(
     notes: list[Note],
     regles: Regles,
@@ -2056,62 +2177,14 @@ def formater_groupe(
     signale par ailleurs.
     """
 
-    if not notes:
-        return ""
-
-    ordre = sorted(
+    parole, _items = _composer_groupe(
         notes,
-        key=lambda n: (
-            n.midi if regles.ordre_groupe == "grave_aigu" else -n.midi,
-            n.voice,
-            n.staff,
-        ),
+        regles,
+        ornements=ornements,
+        accidentelles=accidentelles,
+        inverser_armure=inverser_armure,
     )
-    vus: set[int] = set()
-    # (symbole principal, suite en exposant bas ou ``None``)
-    items: list[tuple[str, str | None]] = []
-    for note in ordre:
-        if note.midi in vus:
-            continue
-        vus.add(note.midi)
-        regle = _regle_ornement(note, regles) if ornements else None
-        if regle is not None:
-            cible = note_decalee(note, regle.principal, accidentelles)
-            principal = _symbole(cible, regles, inverser_armure)
-            suite_symboles = [
-                _symbole(
-                    note_decalee(note, delta, accidentelles),
-                    regles,
-                    inverser_armure,
-                )
-                for delta in regle.suite
-            ]
-            suite = "".join(suite_symboles) if suite_symboles else None
-            items.append((principal, suite))
-        else:
-            items.append((_symbole(note, regles, inverser_armure), None))
-
-    if not any(suite is not None for _, suite in items):
-        symboles = [principal for principal, _ in items]
-        if len(symboles) == 1:
-            return citer_parole(symboles[0])
-        return citer_parole(
-            f"{regles.groupe_debut}{''.join(symboles)}{regles.groupe_fin}"
-        )
-
-    fragments: list[str] = []
-    with_delimiteurs = len(items) > 1
-    if with_delimiteurs:
-        fragments.append(citer_parole(regles.groupe_debut))
-    for principal, suite in items:
-        fragments.append(citer_parole(principal))
-        if suite is not None:
-            fragments.append(
-                f"\\lower #0.4 \\fontsize #-3 {citer_parole(suite)}"
-            )
-    if with_delimiteurs:
-        fragments.append(citer_parole(regles.groupe_fin))
-    return "\\markup \\concat { " + " ".join(fragments) + " }"
+    return parole
 
 
 # ---------------------------------------------------------------------------
@@ -2236,6 +2309,8 @@ def construire_evenements(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
+    liaisons: bool = True,
+    options_annotations: OptionsAnnotations | None = None,
 ) -> tuple[list[Evenement], Fraction]:
     """Construit la séquence temporelle des paroles et des silences.
 
@@ -2250,7 +2325,17 @@ def construire_evenements(
     ``ornements`` active les règles ``ornement.<nom>`` de ``regles.txt`` ; les
     altérations accidentelles déjà vues dans la mesure sont transmises à la
     résolution diatonique.
+
+    ``liaisons`` (ou ``options_annotations``) active le rendu vectoriel des
+    liaisons de tenue (``Tie``) sur la ligne ``Lyrics``. Lorsqu'elle est
+    désactivée, aucune frontière ni marqueur d'annotation n'est ajouté.
     """
+
+    opts = (
+        options_annotations
+        if options_annotations is not None
+        else OptionsAnnotations(liaisons=liaisons)
+    )
 
     attaques_completes = extraction.attaques
     if max_attaques is not None and 0 <= max_attaques < len(attaques_completes):
@@ -2264,6 +2349,37 @@ def construire_evenements(
     notes_sonnantes = [
         n for n in extraction.notes if n.grace == 0 and n.son_duree > 0
     ]
+
+    # Pré-composition des attaques (syllabe + éléments ordonnés par hauteur).
+    compositions_par_moment: dict[Fraction, tuple[str, list[ItemGroupe]]] = {}
+    attaques_items: list[tuple[Fraction, list[ItemGroupe]]] = []
+    for attaque in attaques:
+        parole, items = _composer_groupe(
+            attaque.notes,
+            regles,
+            ornements=ornements,
+            accidentelles=_accidentelles_avant(
+                extraction.notes, attaque.moment
+            ),
+            inverser_armure=inverser_armure,
+        )
+        compositions_par_moment[attaque.moment] = (parole, items)
+        attaques_items.append((attaque.moment, items))
+
+    # Couche « liaisons » : calcul des intervalles de tenue et slots 1..4.
+    resultat_liaisons = ResultatLiaisons(liaisons=[], ignorees=0)
+    departs_liaisons: dict[Fraction, list[LiaisonTenue]] = defaultdict(list)
+    fins_liaisons: dict[Fraction, list[LiaisonTenue]] = defaultdict(list)
+    if opts.liaisons:
+        resultat_liaisons = ap.calculer_liaisons_tenue(
+            attaques_items,
+            fin_effective,
+            regles.groupe_debut,
+            citer_parole,
+        )
+        for liaison in resultat_liaisons.liaisons:
+            departs_liaisons[liaison.debut].append(liaison)
+            fins_liaisons[liaison.fin].append(liaison)
 
     frontieres: set[Fraction] = {Fraction(0), fin_effective}
     for attaque in attaques:
@@ -2285,6 +2401,12 @@ def construire_evenements(
         )
         if attaque.moment < fin_son < fin_effective:
             frontieres.add(fin_son)
+    for liaison in resultat_liaisons.liaisons:
+        if Fraction(0) < liaison.fin < fin_effective:
+            frontieres.add(liaison.fin)
+
+    moments_barres = set(extraction.moments_barres)
+    couches_emises = ("liaisons",) if resultat_liaisons.liaisons else ()
 
     ordonnees = sorted(frontieres)
     attaques_par_moment = {attaque.moment: attaque for attaque in attaques}
@@ -2295,11 +2417,29 @@ def construire_evenements(
         prefixe_grace = _formater_graces(
             graces.get(debut, []), regles, agrements, inverser_armure
         )
+        ann = AnnotationColonne()
+        for liaison in fins_liaisons.get(debut, ()):
+            sur_barre = debut in moments_barres
+            cmd_stop = ap.formater_fin_liaison(liaison.identifiant, sur_barre)
+            if sur_barre and prefixe_grace is not None:
+                ann.avant_grace.append(cmd_stop)
+            else:
+                ann.apres_grace.append(cmd_stop)
+        departs_col = list(departs_liaisons.get(debut, ()))
+        for liaison in departs_col:
+            ann.apres_grace.append(ap.formater_debut_liaison(liaison))
+
+        if prefixe_grace is not None and ann.avant_grace:
+            prefixe_grace = ap.injecter_dans_prefixe_grace(
+                prefixe_grace, ann.avant_grace
+            )
+
         attaque = attaques_par_moment.get(debut)
         if attaque is None:
             morceaux = []
             if prefixe_grace is not None:
                 morceaux.append(prefixe_grace)
+            morceaux.extend(ann.apres_grace)
             morceaux.append(f"\\skip {formater_duree(fin - debut)}")
             evenements.append(
                 Evenement(
@@ -2307,22 +2447,18 @@ def construire_evenements(
                     fin=fin,
                     texte=" ".join(morceaux),
                     est_attaque=False,
+                    annotations=ann,
+                    couches_annotations=couches_emises,
+                    liaisons_debut=departs_col,
                 )
             )
             continue
 
-        parole = formater_groupe(
-            attaque.notes,
-            regles,
-            ornements=ornements,
-            accidentelles=_accidentelles_avant(
-                extraction.notes, attaque.moment
-            ),
-            inverser_armure=inverser_armure,
-        )
+        parole, items = compositions_par_moment[debut]
         morceaux = []
         if prefixe_grace is not None:
             morceaux.append(prefixe_grace)
+        morceaux.extend(ann.apres_grace)
         morceaux.append(f"{parole}{formater_duree(fin - debut)}")
         evenements.append(
             Evenement(
@@ -2332,8 +2468,23 @@ def construire_evenements(
                 est_attaque=True,
                 parole=parole,
                 notes_attaque=attaque.notes,
+                items_groupe=items,
+                annotations=ann,
+                couches_annotations=couches_emises,
+                liaisons_debut=departs_col,
             )
         )
+
+    if evenements:
+        for liaison in fins_liaisons.get(fin_effective, ()):
+            # En fin de partition (même sur une mesure finale incomplète sans
+            # barre ``|``), la borne droite est toujours la colonne finale de
+            # commande (``NonMusicalPaperColumn``), jamais une colonne musicale
+            # fantôme après la dernière note.
+            evenements[-1].annotations.fin_flux.append(
+                ap.formater_fin_liaison(liaison.identifiant, True)
+            )
+        evenements[0].liaisons_ignorees = resultat_liaisons.ignorees
 
     return evenements, fin_effective
 
@@ -2346,6 +2497,8 @@ def rendre_lignes(evenements: list[Evenement], extraction: Extraction) -> list[s
     morceaux: list[str] = []
     for evenement in evenements:
         morceaux.append(evenement.texte)
+        if evenement.annotations.fin_flux:
+            morceaux.extend(evenement.annotations.fin_flux)
         if evenement.fin in barres:
             lignes.append("  " + " ".join(morceaux) + " |")
             morceaux = []
@@ -3209,6 +3362,32 @@ def _renommer_variable(texte: str, ancien: str, nouveau: str) -> str:
     return texte
 
 
+def _inserer_preambule_annotations(
+    texte: str,
+    noms_variables: Sequence[str],
+    couches: Sequence[str],
+) -> str:
+    """Insère le préambule Scheme/\\layout avant la première variable générée."""
+
+    preambule = ap.construire_preambule_annotations(couches)
+    if not preambule:
+        return texte
+    cibles = set(noms_variables)
+    masque = _masque_code(texte)
+    positions = [
+        _absorber_entete(texte, debut)
+        for debut, _fin, nom in _definitions_lyricmode(texte, masque)
+        if nom in cibles
+    ]
+    if positions:
+        position = min(positions)
+    else:
+        motif_version = re.compile(r"(?m)^[ \t]*\\version[^\n]*(?:\n|$)")
+        correspondance = motif_version.search(texte)
+        position = correspondance.end() if correspondance is not None else 0
+    return texte[:position] + preambule.rstrip("\n") + "\n\n" + texte[position:]
+
+
 def _generer_lilycore_multi(
     texte: str,
     blocs: Sequence[tuple[str, str]],
@@ -3221,6 +3400,9 @@ def _generer_lilycore_multi(
     Phase 2 : remplacer ou insérer les définitions au top-level, puis appliquer
     toutes les éditions par offset décroissant (idempotence octet par octet).
     """
+
+    # 0) Retirer un éventuel préambule d'annotations généré précédemment.
+    texte = ap.retirer_preambule_annotations(texte)
 
     # 1) \\version en tête si absent (identique au chemin mono-score).
     motif_version = re.compile(r"(?m)^[ \t]*\\version[^\n]*(?:\n|$)")
@@ -3310,6 +3492,10 @@ def _generer_lilycore_multi(
         editions.append((position, position, contenu))
     for debut, fin, contenu in sorted(editions, reverse=True):
         texte = texte[:debut] + contenu + texte[fin:]
+    couches = ap.couches_requises_pour_blocs([bloc for _nom, bloc in blocs])
+    texte = _inserer_preambule_annotations(
+        texte, [nom for nom, _bloc in blocs], couches
+    )
     return texte
 
 
@@ -3340,6 +3526,7 @@ def generer_lilycore(
         )
 
     texte = texte_source if texte_source is not None else _lire_texte_ly(source)
+    texte = ap.retirer_preambule_annotations(texte)
 
     if isinstance(bloc_paroles, str):
         blocs = None
@@ -3434,6 +3621,11 @@ def generer_lilycore(
 
     # 3) Utiliser les paroles dans le \\score (idempotent).
     texte = _injecter_new_lyrics(texte, nom_variable)
+
+    # 4) Injecter le préambule d'annotations uniquement si au moins une couche
+    #    est effectivement utilisée dans le bloc généré.
+    couches = ap.couches_requises_pour_blocs([bloc_paroles])
+    texte = _inserer_preambule_annotations(texte, [nom_variable], couches)
 
     sortie.parent.mkdir(parents=True, exist_ok=True)
     with sortie.open("w", encoding="utf-8", newline="\n") as flux:
@@ -3555,6 +3747,25 @@ def _notes_et_hauteurs_ornements(
     return notes_ornees, hauteurs
 
 
+def _ligne_rapport_liaisons(
+    evenements: Sequence[Evenement], liaisons: bool
+) -> str:
+    """Ligne de synthèse de la couche « liaisons » pour le rapport texte."""
+
+    if not liaisons:
+        return "Liaisons de tenue : désactivées"
+    total = sum(len(e.liaisons_debut) for e in evenements)
+    ignorees = sum(e.liaisons_ignorees for e in evenements)
+    if total == 0 and ignorees == 0:
+        return "Liaisons de tenue : activées (aucune)"
+    if ignorees:
+        return (
+            f"Liaisons de tenue : activées ({total} liaison(s), "
+            f"{ignorees} ignorée(s) > 4)"
+        )
+    return f"Liaisons de tenue : activées ({total} liaison(s))"
+
+
 def _construire_rapport_multi(
     extraction: Extraction,
     regles: Regles,
@@ -3566,6 +3777,7 @@ def _construire_rapport_multi(
     agrements: bool,
     ornements: bool,
     inverser_armure: bool,
+    liaisons: bool = True,
 ) -> str:
     """Rapport d'un fichier multi-``\\score`` (totaux + résumé par mouvement)."""
 
@@ -3646,6 +3858,8 @@ def _construire_rapport_multi(
         "Inversion armure  : "
         + ("activée" if inverser_armure else "désactivée")
     )
+    tous_evenements = [ev for _, _, evs, _ in details for ev in evs]
+    lignes.append(_ligne_rapport_liaisons(tous_evenements, liaisons))
     lignes.append(f"Mouvements (\\score): {len(details)}")
     lignes.append(
         f"Notes (têtes)     : {sum(len(m.notes) for _, m, _, _ in details)}"
@@ -3847,6 +4061,7 @@ def construire_rapport(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
+    liaisons: bool = True,
     details_scores: (
         Sequence[tuple[str, Extraction, list[Evenement], Fraction]] | None
     ) = None,
@@ -3864,6 +4079,7 @@ def construire_rapport(
             agrements=agrements,
             ornements=ornements,
             inverser_armure=inverser_armure,
+            liaisons=liaisons,
         )
 
     barres = extraction.barres
@@ -3938,6 +4154,7 @@ def construire_rapport(
         "Inversion armure  : "
         + ("activée" if inverser_armure else "désactivée")
     )
+    lignes.append(_ligne_rapport_liaisons(evenements, liaisons))
     lignes.append(f"Notes (têtes)     : {len(extraction.notes)}")
     lignes.append(f"Attaques          : {len(extraction.attaques)}")
     lignes.append(f"Barres |          : {len(extraction.barres)}")
@@ -4125,6 +4342,8 @@ def traiter_fichier(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
+    liaisons: bool = True,
+    options_annotations: OptionsAnnotations | None = None,
 ) -> ResultatExecution:
     """Pipeline complet d'une partition, sans imprimer sur stdout/stderr.
 
@@ -4134,6 +4353,13 @@ def traiter_fichier(
     source. L'unique installation LilyPond 2.26.0+ est résolue automatiquement
     et réutilisée (cache) pour l'extraction et la compilation.
     """
+
+    opts_ann = (
+        options_annotations
+        if options_annotations is not None
+        else OptionsAnnotations(liaisons=liaisons)
+    )
+    liaisons_effectives = opts_ann.liaisons
 
     source = Path(source)
     if sortie_path is None:
@@ -4167,6 +4393,7 @@ def traiter_fichier(
                 agrements=agrements,
                 ornements=ornements,
                 inverser_armure=inverser_armure,
+                options_annotations=opts_ann,
             )
             details.append((nom, mouvement, evenements_m, fin_m))
             blocs.append((nom, rendre_paroles(evenements_m, mouvement, nom)))
@@ -4196,6 +4423,7 @@ def traiter_fichier(
             agrements=agrements,
             ornements=ornements,
             inverser_armure=inverser_armure,
+            liaisons=liaisons_effectives,
             details_scores=details if len(details) > 1 else None,
         )
         code = 1 if compilation is not None and not compilation.ok else 0
@@ -4229,6 +4457,8 @@ def executer(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
+    liaisons: bool = True,
+    options_annotations: OptionsAnnotations | None = None,
 ) -> int:
     """Pipeline complet ; renvoie le code de sortie (0 succès, 1 compilation, 2 erreur)."""
 
@@ -4243,6 +4473,8 @@ def executer(
         agrements=agrements,
         ornements=ornements,
         inverser_armure=inverser_armure,
+        liaisons=liaisons,
+        options_annotations=options_annotations,
     )
     if resultat.rapport:
         print(resultat.rapport)
@@ -4426,6 +4658,12 @@ def main(argv: list[str] | None = None) -> int:
         help="inverser les symboles selon l'armure (défaut : activé)",
     )
     parseur.add_argument(
+        "--liaisons",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="afficher les crochets de liaison de tenue (Tie) sur la ligne de paroles (défaut : activé)",
+    )
+    parseur.add_argument(
         "--recursif",
         action="store_true",
         help="pour un dossier : inclure les sous-dossiers",
@@ -4446,6 +4684,7 @@ def main(argv: list[str] | None = None) -> int:
             agrements=args.agrements,
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
+            liaisons=args.liaisons,
         )
 
     if args.sortie is not None:
@@ -4484,6 +4723,7 @@ def main(argv: list[str] | None = None) -> int:
             agrements=args.agrements,
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
+            liaisons=args.liaisons,
         )
         if resultat.rapport:
             print(resultat.rapport)

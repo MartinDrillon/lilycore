@@ -32,14 +32,22 @@ l'octave (`do 4`) et de la colonne `clefGlyph` de `extract_events.ly`.
 Revalidé N1 après support multi-`\score` et synchronisation exacte des notes
 d'agrément : **236 passed** (`python -m pytest lilypond/tests/ -q`), dont
 100 % des 24 nouveaux tests multi-`\score` / anacrouses / reprises / `\grace`
-et 26/26 sur `test_interface_paroles.py` ; 3 échecs préexistants, dus
-uniquement au `regles.txt` local non modifié. Reste
+et 26/26 sur `test_interface_paroles.py`. Revalidé N1 après la couche
+« liaisons de tenue » : **247/250** (`python -m pytest lilypond/tests/ -q`),
+dont 10 nouveaux tests unitaires et d'intégration LilyPond 2.26.0 dans
+`test_generer_paroles.py` (compilations réelles de `allemande.ly`,
+`prelude8.ly` et Froberger — 4 mouvements) et 27/27 sur
+`test_interface_paroles.py` ; 3 échecs préexistants, dus uniquement au
+`regles.txt` local non modifié (4 notes absentes). Reste
 à valider manuellement par
 l'humain : l'interaction réelle à la souris dans l'Explorateur Windows
 (double-clic sur `lilycore_gui.bat` + glisser-déposer visuel). Par défaut le
-rapport affiche « Ornements : activés (18 note(s) ornée(s)) » ; avec
+rapport affiche « Ornements : activés (18 note(s) ornée(s)) » et
+« Liaisons de tenue : activées (N liaison(s), M ignorée(s) > 4) » ; avec
 `--no-ornements` : « Ornements : désactivés » et aucun exposant bas
-d'ornement dans le fichier généré.
+d'ornement dans le fichier généré ; avec `--no-liaisons` :
+« Liaisons de tenue : désactivées » et aucun marqueur `\lcTieStart` /
+`\lcTieStop` ni bloc Scheme d'annotations dans le fichier généré.
 
 ## Lancer l'interface graphique (usage simple)
 
@@ -64,8 +72,9 @@ Fenêtre graphique bureau 100 % bibliothèque standard Python 3.13
   d'accès » nettoyés) ;
 - tableau des partitions avec statut, cases d'options (« Inclure les
   sous-dossiers », « Ornements baroques », « Notes d'agrément »,
-  « Inverser selon l'armure » — cochée par défaut, « Compiler en PDF »,
-   « Utiliser le cache »), sélecteur du fichier de règles avec bouton
+  « Inverser selon l'armure » — cochée par défaut, « Liaisons de tenue
+  (crochets) » — cochée par défaut, « Compiler en PDF »,
+  « Utiliser le cache »), sélecteur du fichier de règles avec bouton
    « Ouvrir » (le seul bouton « Parcourir… » restant est celui des règles) ;
 - exécution asynchrone avec barre de progression et arrêt propre entre
   fichiers, rapport détaillé sélectionnable par partition, boutons
@@ -125,7 +134,9 @@ La source `.ly` d'entrée n'est jamais écrasée (refus explicite). Le rapport
 console détaille : statistiques, état de l'inversion selon l'armure
 (« Inversion armure : activée/désactivée »), état des ornements
 (activés/désactivés,
-nombre de notes ornées, hauteurs auxiliaires des ornements), hauteurs sans
+nombre de notes ornées, hauteurs auxiliaires des ornements), état des
+liaisons de tenue (« Liaisons de tenue : activées (N liaison(s), M
+ignorée(s) > 4) » / « désactivées »), hauteurs sans
 symbole, collisions de symboles,
 entrées de `regles.txt` inutilisées, cas ambigus (unissons, grâces, doublons
 de hauteur — redéfinition ou enharmoniques), localisation des événements (`_localiser`, y compris « hors
@@ -179,6 +190,7 @@ Options CLI réelles :
 | `--agrements` / `--no-agrements` | notes d'agrément affichées en petit exposant bas (`\markup { \lower #0.4 \fontsize #-3 ... }`) vs masquées (`\grace { \skip <durée> }`, synchronisation conservée) — défaut : masquées. Synchronisation exacte dans les deux modes : durée totale `-g_0` en mode masqué (jamais la somme des durées individuelles, qui double les grâces polyphoniques chevauchantes), durées exactes par écart entre décalages en mode affiché ; `\grace`/`\acciaccatura`/`\appoggiatura` devant un silence, une note liée ou dans un `\afterGrace` pris en charge |
 | `--ornements` / `--no-ornements` | applique les règles `ornement.<nom>` de `regles.txt` (voir ci-dessous) — défaut : activés |
 | `--inverser-armure` / `--no-inverser-armure` | échange, si l'armure comporte des altérations, le symbole de chaque hauteur altérée par l'armure avec celui de la hauteur naturelle/bécarre du même degré (voir « Inversion selon l'armure » ci-dessous) — défaut : activé |
+| `--liaisons` / `--no-liaisons` | crochets vectoriels des liaisons de tenue (`Tie`, `~`) dessinés directement sur la ligne `Lyrics` (voir « Annotations visuelles sur la ligne `Lyrics` » ci-dessous) — défaut : activés |
 | `--no-compile` | génère le `.ly` sans compiler le PDF |
 | `--no-cache` | ignore le cache d'extraction (voir ci-dessous) |
 | `--recursif` | en mode lot sur un dossier : parcourir aussi les sous-dossiers (hors sous-dossiers cachés) |
@@ -413,6 +425,50 @@ modifiés.
   (SHA-256 identique au 2e passage, `allemande.ly` conserve son `\new Lyrics`
   unique).
 
+## Annotations visuelles sur la ligne `Lyrics` — couche « liaisons » (validée N1, LilyPond 2.26.0)
+
+Nouveau module **`annotations_paroles.py`** : socle modulaire d'annotations
+visuelles activables indépendamment sur la ligne `Lyrics` —
+`OptionsAnnotations`, `ItemGroupe`, `LiaisonTenue`, `AnnotationColonne`,
+registre `REGISTRE_COUCHES` et préambule Scheme `lc-lyric-annotations-engraver`
+encadré par `% === LILYCORE_ANNOTATIONS_DEBUT ===` /
+`% === LILYCORE_ANNOTATIONS_FIN ===` — préparé pour greffer de futures
+couches (ex. rythme).
+
+- Couche **`liaisons`** (activée par défaut) : crochets horizontaux
+  vectoriels fins (`0.55 * line-thickness`, angles droits) tracés directement
+  sur la ligne `Lyrics`, reliant chaque note tenue par liaison (`Tie`, `~`)
+  de son point d'attaque jusqu'à son relâchement, sans masquer les attaques
+  intermédiaires, à travers les barres de mesure (`|`), les barres de reprise
+  (`:|`) et les sauts de ligne (`\break`).
+- Jusqu'à **4 emplacements dynamiques simultanés** : `1` en bas standard
+  (`h`), `2` en haut standard (`h`), `3` en bas allongé de `+2/3`
+  (`5/3 * h`), `4` en haut allongé de `+2/3` (`5/3 * h`). Au-delà de 4
+  liaisons simultanées, les liaisons excédentaires sont ignorées sans erreur
+  et comptées dans le rapport (« Liaisons de tenue : activées (N liaison(s),
+  M ignorée(s) > 4) »).
+- **Accord entier tenu** (toutes les notes de `( ... )` tenues sur la même
+  durée) : trait horizontal fin à petits retours verticaux couvrant toute la
+  largeur de l'accord, le crochet principal partant du centre horizontal de
+  ce trait. **Accord partiel tenu** : crochet calé sur le symbole exact à
+  l'intérieur de l'accord (y compris après un ornement en exposant bas),
+  grâce à `grob-interpret-markup` et `ly:grob-extent`.
+- Points d'entrée : CLI `--liaisons` / `--no-liaisons` (défaut : activés) ;
+  GUI case « Liaisons de tenue (crochets) » cochée par défaut ; API Python
+  `liaisons: bool = True` et `options_annotations: OptionsAnnotations | None
+  = None` sur `construire_evenements`, `traiter_fichier`, `executer` ;
+  `liaisons: bool = True` sur `construire_rapport`.
+- **Propreté et idempotence** : option désactivée (`--no-liaisons` ou case
+  décochée) → aucun marqueur `\lcTieStart` / `\lcTieStop` ni aucun bloc
+  Scheme/engraver injecté dans le `-lilycore.ly` ; un ancien bloc
+  d'annotations est automatiquement retiré lors d'une régénération.
+- Validation : 10 nouveaux tests unitaires et d'intégration LilyPond 2.26.0
+  dans `test_generer_paroles.py` (compilations réelles de `allemande.ly`,
+  `prelude8.ly`, Froberger 4 mouvements : zéro barcheck, zéro erreur de
+  programmation ; vérification visuelle PNG) ; 27/27 sur
+  `test_interface_paroles.py` ; 247/250 sur la suite complète (3 échecs
+  préexistants dus au `regles.txt` local).
+
 ## Utiliser le résultat dans Frescobaldi
 
 Ouvrir `lilypond/docs/exemple/allemande-lilycore.ly` dans Frescobaldi et lancer
@@ -424,7 +480,17 @@ généré.
 
 ## Fichiers du scope
 
-- `generer_paroles.py` : outil CLI (extraction, règles, génération, compile ;
+ - `annotations_paroles.py` : socle modulaire d'annotations visuelles sur la
+   ligne `Lyrics` (`OptionsAnnotations`, `ItemGroupe`, `LiaisonTenue`,
+   `AnnotationColonne`, registre `REGISTRE_COUCHES`, préambule Scheme
+   `lc-lyric-annotations-engraver` entre marqueurs
+   `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ; couche « liaisons » activée
+   par défaut : crochets vectoriels de tenue (jusqu'à 4 slots dynamiques,
+   `5/3 * h` pour les slots 3/4, accords entiers/partiels tenus), aucun
+   marqueur ni bloc Scheme injecté quand l'option est désactivée, ancien
+   bloc retiré à la régénération — voir « Annotations visuelles sur la ligne
+   `Lyrics` ».
+ - `generer_paroles.py` : outil CLI (extraction, règles, génération, compile ;
   mono-fichier et lot, `collecter_partitions`, `traiter_fichier`) + résolution
   unique de LilyPond 2.26.0+ (`BinaireLilyPond`, `resoudre_lilypond`,
   `resoudre_convert_ly`, variable `LILYPOND_BIN` ; plus d'option
@@ -442,9 +508,11 @@ généré.
    MIDI seuls et ceux des `\markup`, placement top-level avant le `\score`
    ou groupé avant le `\book`/`\bookpart`, idempotent octet par octet,
    rapport multi-mouvements avec `mouvement k, mesure …`) + synchronisation
-   exacte des notes d'agrément (`\grace`/`\acciaccatura`/`\appoggiatura`/
-   `\afterGrace` : `-g_0` total en mode masqué, durées exactes par écart de
-   décalages en mode `--agrements`).
+    exacte des notes d'agrément (`\grace`/`\acciaccatura`/`\appoggiatura`/
+    `\afterGrace` : `-g_0` total en mode masqué, durées exactes par écart de
+    décalages en mode `--agrements`) + option `liaisons` (défaut activée ;
+    `--liaisons` / `--no-liaisons`, `options_annotations` — couche
+    « liaisons » d'`annotations_paroles.py`, voir section dédiée).
 - `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
   `GestionnaireDropWin32` : `WM_DROPFILES` via `SetWindowSubclass` + file
   `queue.Queue` lue par `root.after`, zéro appel `_tkinter` dans le callback
@@ -476,13 +544,16 @@ généré.
    `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
    `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
    accepté : `do 4`).
-   - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-     236 tests `pytest` au total, validés N1 via
-     `python -m pytest lilypond/tests/ -q` (236 passed — dont 100 % des 24
-     nouveaux tests multi-`\score`/anacrouses/reprises/`\grace` et 26/26 sur
-     `test_interface_paroles.py` — et 3 échecs préexistants dus uniquement au
-     `regles.txt` local non modifié ; jalon précédent : 216/216, 0 failed,
-     0 skipped, en ~170 s avec LilyPond 2.26.0 réel), incluant le test réel
+    - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
+      250 tests `pytest` au total, validés N1 via
+      `python -m pytest lilypond/tests/ -q` (247 passed — dont les 10
+      nouveaux tests de la couche « liaisons » (compilations LilyPond 2.26.0
+      réelles : `allemande.ly`, `prelude8.ly`, Froberger 4 mouvements) et
+      27/27 sur `test_interface_paroles.py` — et 3 échecs préexistants dus
+      uniquement au `regles.txt` local non modifié ; jalons précédents :
+      236 passed (24 tests multi-`\score`/anacrouses/reprises/`\grace`) puis
+      216/216, 0 failed, 0 skipped, en ~170 s avec LilyPond 2.26.0 réel),
+      incluant le test réel
      Win32 `PostMessageW(WM_DROPFILES)` pendant
     `mainloop()` (relancé 3× sans crash), les tests réels de migration
     `convert-ly` (Froberger 2.16, partitions anciennes synthétiques, sources

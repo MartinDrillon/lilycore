@@ -468,6 +468,7 @@ def test_fenetre_option_regles_par_defaut(racine_tk) -> None:
     assert fenetre.regles_var.get() == str(gp.REGLE_PAR_DEFAUT)
     assert Path(fenetre.regles_var.get()).exists()
     assert fenetre.inverser_armure_var.get() is True
+    assert fenetre.liaisons_var.get() is True
     assert "LilyPond" in fenetre.statut_var.get()
 
 
@@ -496,6 +497,33 @@ def test_fenetre_inverser_armure_option_transmise(
     assert len(faux.appels) == 2
     _, options = faux.appels[-1]
     assert options["inverser_armure"] is False
+
+
+def test_fenetre_liaisons_option_transmise(
+    racine_tk, tmp_path: Path
+) -> None:
+    fichier = _ecrire_partition(tmp_path / "a.ly")
+    faux = FauxExecuteur()
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        chemins_initiaux=[fichier],
+        executer_fichier=faux,
+        binaire_lilypond=None,
+    )
+    assert fenetre.liaisons_var.get() is True
+
+    fenetre.lancer()
+    _attendre_fin(fenetre, racine_tk)
+    assert faux.appels
+    _, options = faux.appels[-1]
+    assert options["liaisons"] is True
+
+    fenetre.liaisons_var.set(False)
+    fenetre.lancer()
+    _attendre_fin(fenetre, racine_tk)
+    assert len(faux.appels) == 2
+    _, options = faux.appels[-1]
+    assert options["liaisons"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -682,6 +710,7 @@ def test_fenetre_execution_sans_lilypond_path(racine_tk, tmp_path: Path) -> None
         "agrements",
         "ornements",
         "inverser_armure",
+        "liaisons",
     }
 
 

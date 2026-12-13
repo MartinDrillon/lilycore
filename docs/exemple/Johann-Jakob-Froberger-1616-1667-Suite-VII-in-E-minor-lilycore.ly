@@ -204,40 +204,452 @@ bas =  \relative do, {
 md =  { \simultaneous { \alt \sop } }
 mg =  { \simultaneous { \bas \ten } }
 
+% === LILYCORE_ANNOTATIONS_DEBUT ===
+#(begin
+  ;; Bus d'annotations extensible par contexte Lyrics (table a cles faibles :
+  ;; aucune fuite memoire, aucune mutation des tables globales LilyPond).
+  (define lc-annotation-queues (make-weak-key-hash-table))
+
+  (define (lc-push-annotation! ctx payload)
+    (hashq-set! lc-annotation-queues ctx
+                (cons payload (hashq-ref lc-annotation-queues ctx '()))))
+
+  (define (lc-pop-annotations! ctx)
+    (let ((evs (reverse (hashq-ref lc-annotation-queues ctx '()))))
+      (hashq-remove! lc-annotation-queues ctx)
+      evs))
+
+  (define (lc-emit-annotation payload)
+    (make-music 'ApplyContext
+                'procedure
+                (lambda (ctx)
+                  (lc-push-annotation! ctx payload))))
+
+  ;; Registre de fabriques de couches d'annotations pour l'engraver Lyrics.
+  ;; Chaque fabrique recoit le contexte Lyrics et renvoie une alist optionnelle
+  ;; de callbacks ('on-event, 'on-timestep, 'on-finalize).
+  (define lc-annotation-layer-factories '())
+
+  (define (lc-register-annotation-layer! factory)
+    (set! lc-annotation-layer-factories
+          (append lc-annotation-layer-factories (list factory))))
+
+  ;; --- Couche d'annotations : liaisons de tenue (Tie) ---
+  ;; Finesse : 0.55 * line-thickness (nettement plus fin que le texte).
+  (define lc-tie-thickness-factor 0.55)
+  ;; Hauteur standard h des pattes verticales (slots 1 et 2).
+  (define lc-tie-leg-height 0.72)
+  ;; Allongement +2/3 pour les slots 3 et 4 (soit 5/3 * h).
+  (define lc-tie-outer-factor (/ 5 3))
+  ;; Petits retours verticaux de la barre d'accord entier tenu.
+  (define lc-chord-tick-height 0.26)
+  ;; Ecart vertical entre le texte des paroles et la pointe des pattes.
+  (define lc-tie-text-gap 0.20)
+  ;; Retraits horizontaux avant la syllabe ou la barre de mesure de fin.
+  (define lc-tie-right-gap 0.22)
+  (define lc-tie-bar-gap 0.38)
+  ;; Limites Y de reference autour de la ligne de base des paroles.
+  (define lc-base-y-down -0.52)
+  (define lc-base-y-up 1.72)
+
+  ;; Mesure la largeur reelle (en staff-space) d'un markup interprete avec la
+  ;; police et la taille effectives du grob LyricText.
+  (define (lc-markup-width lyric-grob mkup)
+    (if (or (not mkup) (and (string? mkup) (string-null? mkup)))
+        0.0
+        (let* ((stil (grob-interpret-markup lyric-grob mkup))
+               (ext (if (ly:stencil? stil) (ly:stencil-extent stil X) '(0 . 0))))
+          (if (interval-empty? ext)
+              0.0
+              (max 0.0 (interval-length ext))))))
+
+  ;; Calcule la position X de depart (dans common-x) :
+  ;; - mode 'chord  : centre de la boite du LyricText + intervalle complet.
+  ;; - mode 'single / 'partial : centre exact du symbole cible mesure via
+  ;;                  grob-interpret-markup sur prefixe et prefixe+cible.
+  (define (lc-measure-start lyric-grob common-x mode prefix-mkup target-mkup)
+    (let* ((ext (ly:grob-extent lyric-grob common-x X))
+           (x0 (if (interval-empty? ext)
+                   (ly:grob-relative-coordinate lyric-grob common-x X)
+                   (car ext)))
+           (x1 (if (interval-empty? ext) x0 (cdr ext)))
+           (xc (* 0.5 (+ x0 x1))))
+      (cond
+       ((eq? mode 'chord)
+        (values xc (cons x0 x1)))
+       ((and (or (eq? mode 'partial) (eq? mode 'single))
+             target-mkup
+             (not (and (string? target-mkup) (string-null? target-mkup))))
+        (let* ((w-before (lc-markup-width lyric-grob prefix-mkup))
+               (w-incl (if (and (string? prefix-mkup) (string-null? prefix-mkup))
+                           (lc-markup-width lyric-grob target-mkup)
+                           (lc-markup-width
+                            lyric-grob
+                            (make-concat-markup (list prefix-mkup target-mkup)))))
+               (raw-x (+ x0 (* 0.5 (+ w-before w-incl))))
+               (clamped (max x0 (min x1 raw-x))))
+          (values clamped #f)))
+       (else
+        (values xc #f)))))
+
+  (define (lc-line thick x1 y1 x2 y2)
+    (make-line-stencil thick x1 y1 x2 y2))
+
+  (define (lc-combine-stencils stils)
+    (let loop ((rest stils) (acc empty-stencil))
+      (if (null? rest)
+          acc
+          (loop (cdr rest) (ly:stencil-add acc (car rest))))))
+
+  ;; Stencil vectoriel pour un crochet de liaison de tenue (angles droits,
+  ;; slots 1..4, accord entier ou partiel, sauts de ligne \break).
+  (define (lc-tie-bracket-stencil grob)
+    (let* ((details (ly:grob-property grob 'details '()))
+           (slot (or (assq-ref details 'slot) 1))
+           (mode (or (assq-ref details 'mode) 'single))
+           (prefix-mkup (assq-ref details 'prefix))
+           (target-mkup (assq-ref details 'target))
+           (start-lyric (assq-ref details 'start-lyric))
+           (end-lyric (assq-ref details 'end-lyric))
+           (end-mus-col (assq-ref details 'end-mus-col))
+           (end-is-bar (assq-ref details 'end-is-bar))
+           (cluster-box (assq-ref details 'cluster-lyrics))
+           (covered (if (pair? cluster-box) (car cluster-box) '()))
+           (left-bound (ly:spanner-bound grob LEFT))
+           (right-bound (ly:spanner-bound grob RIGHT)))
+      (if (or (not (ly:grob? left-bound)) (not (ly:grob? right-bound)))
+          empty-stencil
+          (let* ((orig (ly:grob-original grob))
+                 (siblings (if (ly:grob? orig) (ly:spanner-broken-into orig) '()))
+                 (continued-from-prev?
+                  (and (pair? siblings) (not (eq? grob (car siblings)))))
+                 (continues-to-next?
+                  (and (pair? siblings) (not (eq? grob (last siblings)))))
+                 (broken-left (or continued-from-prev?
+                                  (= (ly:item-break-dir left-bound) RIGHT)))
+                 (broken-right continues-to-next?)
+                 (end-at-line-break? (= (ly:item-break-dir right-bound) LEFT))
+                 (my-sys (ly:grob-system grob))
+                 (same-sys? (lambda (g)
+                              (and (ly:grob? g)
+                                   (eq? my-sys (ly:grob-system g)))))
+                 (valid-start-lyric (and (not broken-left)
+                                         (same-sys? start-lyric)
+                                         start-lyric))
+                 (valid-end-lyric (and (not broken-right)
+                                       (not end-at-line-break?)
+                                       (not end-is-bar)
+                                       (same-sys? end-lyric)
+                                       end-lyric))
+                 (valid-end-mus (and (not broken-right)
+                                     (not end-at-line-break?)
+                                     (not end-is-bar)
+                                     (same-sys? end-mus-col)
+                                     end-mus-col))
+                 (dir (if (or (= slot 1) (= slot 3)) DOWN UP))
+                 (outer? (or (= slot 3) (= slot 4)))
+                 (layout (ly:grob-layout grob))
+                 (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
+                 (thick (* line-thick lc-tie-thickness-factor))
+                 (leg-h (* lc-tie-leg-height (if outer? lc-tie-outer-factor 1.0)))
+                 (x-refs (filter ly:grob?
+                                 (list grob left-bound right-bound
+                                       valid-start-lyric
+                                       valid-end-lyric
+                                       valid-end-mus)))
+                 (common-x (ly:grob-common-refpoint-of-array
+                            grob (ly:grob-list->grob-array x-refs) X))
+                 (spanner-x (ly:grob-relative-coordinate grob common-x X))
+                 (start-vals
+                  (if broken-left
+                      (let ((bext (ly:grob-extent left-bound common-x X)))
+                        (list (+ (if (interval-empty? bext)
+                                     (ly:grob-relative-coordinate left-bound common-x X)
+                                     (cdr bext))
+                                 0.35)
+                              #f))
+                      (if (ly:grob? valid-start-lyric)
+                          (call-with-values
+                              (lambda ()
+                                (lc-measure-start valid-start-lyric common-x mode
+                                                  prefix-mkup target-mkup))
+                            list)
+                          (list (ly:grob-relative-coordinate left-bound common-x X) #f))))
+                 (x-start-abs (car start-vals))
+                 (chord-ext-abs (cadr start-vals))
+                 (x-end-abs
+                  (cond
+                   (broken-right
+                    (let ((bext (ly:grob-extent right-bound common-x X)))
+                      (if (interval-empty? bext)
+                          (ly:grob-relative-coordinate right-bound common-x X)
+                          (car bext))))
+                   ((or end-is-bar end-at-line-break?)
+                    (let ((bext (ly:grob-extent right-bound common-x X)))
+                      (- (if (interval-empty? bext)
+                             (ly:grob-relative-coordinate right-bound common-x X)
+                             (car bext))
+                         lc-tie-bar-gap)))
+                   ((ly:grob? valid-end-lyric)
+                    (let ((eext (ly:grob-extent valid-end-lyric common-x X)))
+                      (- (if (interval-empty? eext)
+                             (ly:grob-relative-coordinate valid-end-lyric common-x X)
+                             (car eext))
+                         lc-tie-right-gap)))
+                   ((ly:grob? valid-end-mus)
+                    (ly:grob-relative-coordinate valid-end-mus common-x X))
+                   (else
+                    (ly:grob-relative-coordinate right-bound common-x X))))
+                 (x-start (- x-start-abs spanner-x))
+                 (x-end-raw (- x-end-abs spanner-x))
+                 (min-end (if (and (not broken-left) (pair? chord-ext-abs))
+                              (max (+ x-start 0.35) (- (cdr chord-ext-abs) spanner-x))
+                              (+ x-start 0.35)))
+                 (x-end (max min-end x-end-raw))
+                 ;; Reference verticale Y partagee sur toute la composante connexe
+                 ;; de liaisons chevauchantes : degage les exposants d'ornements
+                 ;; tout en maintenant un ecart strict 2/3*h entre les etages.
+                 (min-lyric-y
+                  (let loop ((ls covered) (acc lc-base-y-down))
+                    (if (null? ls)
+                        acc
+                        (let* ((lg (car ls))
+                               (ye (if (ly:grob? lg) (ly:grob-extent lg lg Y) '(0 . 0))))
+                          (loop (cdr ls)
+                                (if (interval-empty? ye) acc (min acc (car ye))))))))
+                 (max-lyric-y
+                  (let loop ((ls covered) (acc lc-base-y-up))
+                    (if (null? ls)
+                        acc
+                        (let* ((lg (car ls))
+                               (ye (if (ly:grob? lg) (ly:grob-extent lg lg Y) '(0 . 0))))
+                          (loop (cdr ls)
+                                (if (interval-empty? ye) acc (max acc (cdr ye))))))))
+                 (y-tip (if (= dir DOWN)
+                            (- min-lyric-y lc-tie-text-gap)
+                            (+ max-lyric-y lc-tie-text-gap)))
+                 (y-bar (+ y-tip (* dir leg-h)))
+                 (parts '()))
+            ;; 1. Barre horizontale fine a retours verticaux pour accord entier tenu.
+            (when (and (not broken-left) (pair? chord-ext-abs))
+              (let* ((cx0 (- (car chord-ext-abs) spanner-x))
+                     (cx1 (- (cdr chord-ext-abs) spanner-x))
+                     (y-chord (+ y-tip (* dir lc-chord-tick-height))))
+                (set! parts (cons (lc-line thick cx0 y-chord cx1 y-chord) parts))
+                (set! parts (cons (lc-line thick cx0 y-chord cx0 y-tip) parts))
+                (set! parts (cons (lc-line thick cx1 y-chord cx1 y-tip) parts))
+                (set! parts (cons (lc-line thick x-start y-chord x-start y-bar) parts))))
+            ;; 2. Patte verticale gauche d'une liaison simple ou partielle.
+            (when (and (not broken-left) (not (pair? chord-ext-abs)))
+              (set! parts (cons (lc-line thick x-start y-tip x-start y-bar) parts)))
+            ;; 3. Trait horizontal principal.
+            (set! parts (cons (lc-line thick x-start y-bar x-end y-bar) parts))
+            ;; 4. Patte verticale droite (sauf si casse a droite par \break).
+            (when (not broken-right)
+              (set! parts (cons (lc-line thick x-end y-bar x-end y-tip) parts)))
+            (lc-combine-stencils parts)))))
+
+  (define (lc-make-ties-layer context)
+    (let ((active-ties (make-hash-table))
+          (new-ties '())
+          (step-stops '())
+          (cluster-box #f))
+      (define (ensure-cluster!)
+        (when (not cluster-box)
+          (set! cluster-box (list '())))
+        cluster-box)
+      (define (cluster-add-lyric! lg)
+        (when (and cluster-box (ly:grob? lg))
+          (set-car! cluster-box (cons lg (car cluster-box)))))
+      (define (finish-tie! trans id col mus-col lyric end-is-bar)
+        (let ((entry (hashv-ref active-ties id #f)))
+          (when entry
+            (let* ((sp (car entry))
+                   (det (cdr entry)))
+              (set! det (acons 'end-lyric lyric det))
+              (set! det (acons 'end-mus-col mus-col det))
+              (set! det (acons 'end-is-bar end-is-bar det))
+              (ly:grob-set-property! sp 'details det)
+              (ly:spanner-set-bound! sp RIGHT col)
+              (ly:engraver-announce-end-grob trans sp '())
+              (hashv-remove! active-ties id)))))
+      (list
+       (cons 'on-event
+             (lambda (trans ev)
+               (case (car ev)
+                 ((tie-stop)
+                  (set! step-stops (cons (cdr ev) step-stops)))
+                 ((tie-start)
+                  (let* ((info (cdr ev))
+                         (id (list-ref info 0))
+                         (slot (list-ref info 1))
+                         (mode (list-ref info 2))
+                         (prefix (list-ref info 3))
+                         (target (list-ref info 4))
+                         (sp (ly:engraver-make-spanner trans 'HorizontalBracket '()))
+                         (dir (if (or (= slot 1) (= slot 3)) DOWN UP))
+                         (det (list (cons 'slot slot)
+                                    (cons 'mode mode)
+                                    (cons 'prefix prefix)
+                                    (cons 'target target)
+                                    (cons 'start-lyric #f)
+                                    (cons 'cluster-lyrics #f))))
+                    (ly:grob-set-property! sp 'outside-staff-priority #f)
+                    (ly:grob-set-property! sp 'Y-offset 0)
+                    (ly:grob-set-property! sp 'direction dir)
+                    (ly:grob-set-property! sp 'bracket-flare '(0 . 0))
+                    (ly:grob-set-property! sp 'thickness lc-tie-thickness-factor)
+                    (ly:grob-set-property! sp 'stencil lc-tie-bracket-stencil)
+                    (ly:grob-set-property! sp 'vertical-skylines
+                                           grob::unpure-vertical-skylines-from-stencil)
+                    (ly:grob-set-property! sp 'Y-extent ly:grob::stencil-height)
+                    (ly:grob-set-property! sp 'details det)
+                    (set! new-ties (cons (cons id (cons sp det)) new-ties)))))))
+       (cons 'on-timestep
+             (lambda (trans mus-col cmd-col step-lyric)
+               ;; 1. Fermer les liaisons qui s'achevent a ce pas de temps.
+               ;; Borne RIGHT systematiquement sur cmd-col (NonMusicalPaperColumn,
+               ;; toujours breakable : evite tout debordement apres un saut de
+               ;; ligne sur barre de reprise et toute colonne finale non breakable).
+               (for-each
+                (lambda (stop-info)
+                  (let* ((id (car stop-info))
+                         (at-bar (cadr stop-info))
+                         (col (if (ly:grob? cmd-col) cmd-col mus-col)))
+                    (finish-tie! trans id col
+                                 (if at-bar #f mus-col)
+                                 (if at-bar #f step-lyric)
+                                 at-bar)))
+                (reverse step-stops))
+               ;; 2. Reinitialiser le cluster vertical si plus aucune liaison active.
+               (when (= (hash-count (const #t) active-ties) 0)
+                 (set! cluster-box #f))
+               (when (or (> (hash-count (const #t) active-ties) 0)
+                         (not (null? new-ties)))
+                 (ensure-cluster!)
+                 (cluster-add-lyric! step-lyric))
+               ;; 3. Finaliser les nouvelles liaisons demarrees a ce pas de temps.
+               (for-each
+                (lambda (item)
+                  (let* ((id (car item))
+                         (entry (cdr item))
+                         (sp (car entry))
+                         (det (cdr entry)))
+                    (set! det (acons 'start-lyric step-lyric
+                                     (assq-remove! det 'start-lyric)))
+                    (set! det (acons 'cluster-lyrics cluster-box
+                                     (assq-remove! det 'cluster-lyrics)))
+                    (set-cdr! entry det)
+                    (ly:grob-set-property! sp 'details det)
+                    (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
+                    (hashv-set! active-ties id entry)))
+                (reverse new-ties))
+               (set! new-ties '())
+               (set! step-stops '())))
+       (cons 'on-finalize
+             (lambda (trans cmd-col)
+               (when (ly:grob? cmd-col)
+                 (let ((ids '()))
+                   (hash-for-each (lambda (id _entry) (set! ids (cons id ids))) active-ties)
+                   (for-each (lambda (id) (finish-tie! trans id cmd-col #f #f #t)) ids))))))))
+
+  (lc-register-annotation-layer! lc-make-ties-layer)
+
+  (define lcTieStart
+    (define-music-function (id slot mode prefix target)
+      (integer? integer? symbol? markup? markup?)
+      (lc-emit-annotation (list 'tie-start id slot mode prefix target))))
+
+  (define lcTieStop
+    (define-music-function (id at-bar)
+      (integer? boolean?)
+      (lc-emit-annotation (list 'tie-stop id at-bar))))
+
+  ;; Engraver Scheme extensible installe dans le contexte Lyrics.
+  ;; Les spanners sont crees dans process-music (via 'on-event) afin que
+  ;; Axis_group_engraver du contexte Lyrics les adopte dans son
+  ;; VerticalAxisGroup (alignement Y sur Lyrics + skylines entre portees).
+  (define (lc-lyric-annotations-engraver context)
+    (let ((layers (map (lambda (f) (f context)) lc-annotation-layer-factories))
+          (step-lyric #f)
+          (last-command-col #f))
+      (make-engraver
+       (acknowledgers
+        ((lyric-syllable-interface engraver grob source-engraver)
+         (set! step-lyric grob)))
+       ((process-music trans)
+        (let ((evs (lc-pop-annotations! context)))
+          (for-each
+           (lambda (ev)
+             (for-each
+              (lambda (layer)
+                (let ((cb (assq-ref layer 'on-event)))
+                  (when cb (cb trans ev))))
+              layers))
+           evs)))
+       ((stop-translation-timestep trans)
+        (let* ((mus-col (ly:context-property context 'currentMusicalColumn))
+               (cmd-col (ly:context-property context 'currentCommandColumn)))
+          (when (ly:grob? cmd-col)
+            (set! last-command-col cmd-col))
+          (for-each
+           (lambda (layer)
+             (let ((cb (assq-ref layer 'on-timestep)))
+               (when cb (cb trans mus-col cmd-col step-lyric))))
+           layers)
+          (set! step-lyric #f)))
+       ((finalize trans)
+        (let ((cmd-col (or (let ((c (ly:context-property context 'currentCommandColumn)))
+                             (and (ly:grob? c) c))
+                           last-command-col)))
+          (for-each
+           (lambda (layer)
+             (let ((cb (assq-ref layer 'on-finalize)))
+               (when cb (cb trans cmd-col))))
+           layers)))))))
+
+\layout {
+  \context {
+    \Lyrics
+    \consists #lc-lyric-annotations-engraver
+  }
+}
+% === LILYCORE_ANNOTATIONS_FIN ===
+
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoA = \lyricmode {
   "z"8 |
-  "(obhz)"2 "a"8 "t"8 "h"8. "c"16 |
-  "(oz)"8 "h"8 "b"8. "↹"16 "(i’c)"8 "b"8 "⥔"8. "é"16 |
-  "."8 "b"8 "h"8 "é"16 "o"16 "(i⥔)"8 "c"16 "↹"16 "(bd)"8 "a"16 "e"16 |
-  "(wo)"8 "h"16 "b"16 "(eb⇁)"8 "é"16 "⥔"16 "(a.b)"16 "b"16 "⇁"16 "d"16 "(.h)"8 "(éc)"8 |
-  "(bz)"16 "i"16 "a"16 "u"16 "o"8 "(⥔⥎)"8 "(.t)"8 "h"8 "b"8. "↹"16 |
-  "(⥔d)"8 "↹"8 "(c⥎)"8 "⥔"8 "(bz)"8 "c"8 "(↹h)"8. "b"32 "↹"32 |
-  "(dc)"8 "i"8 "(o⇁z)"8. "(⥔⥎)"16 "(.bt)"8 "r"8 "t"8. "g"16 |
-  "(⥔n)"8 "(br)"16 "n"16 "g"8 "4"16 "g"16 "(ibn)"8 "t"8 "c"8. "z"16 |
-  "(u⥎n)"8 "d"8 "⥎"8 "s"8 "(ozt)"8 "."8 "i"8. "j"16 |
-  "(,c)"8 "o"8 "(⥔⥎)"8 "o"16. ","32 "(oz)"8 "h"8 "b"8. "↹"16 |
-  "(o4↹c)"8 "⥔"8 "(ub)"8 "ƒ"32 "⥎"32 "t"16 "(j6)"8 "g"8 "é"16 "c"16 "⥎"16 "b"16 |
-  "↹"8 "(c⥎)"8 "(cz)"8 "h"8 "(dc)"8 "u"8 "u"8. "o"16 |
+  "(obhz)"2 \lcTieStart #1 #1 #'single "" "a" "a"8 "t"8 "h"8. "c"16 |
+  "(oz)"8 "h"8 "b"8. "↹"16 \lcTieStop #1 ##f \lcTieStart #2 #1 #'partial "(" "i" \lcTieStart #3 #2 #'partial "(i’" "c" "(i’c)"8 "b"8 "⥔"8. "é"16 |
+  \lcTieStart #4 #3 #'single "" "." "."8 "b"8 \lcTieStop #3 ##f \lcTieStart #5 #2 #'single "" "h" "h"8 \lcTieStop #4 ##f "é"16 "o"16 \lcTieStop #2 ##f \lcTieStart #6 #1 #'partial "(" "i" "(i⥔)"8 \lcTieStop #5 ##f "c"16 "↹"16 \lcTieStart #7 #2 #'partial "(" "b" \lcTieStart #8 #3 #'partial "(b" "d" "(bd)"8 \lcTieStop #6 ##f "a"16 "e"16 |
+  \lcTieStart #9 #1 #'partial "(w" "o" "(wo)"8 \lcTieStop #8 ##f "h"16 \lcTieStop #7 ##f "b"16 "(eb⇁)"8 "é"16 \lcTieStop #9 ##f "⥔"16 "(a.b)"16 "b"16 "⇁"16 "d"16 "(.h)"8 "(éc)"8 |
+  "(bz)"16 "i"16 "a"16 "u"16 "o"8 "(⥔⥎)"8 \lcTieStart #10 #1 #'partial "(." "t" "(.t)"8 "h"8 "b"8. "↹"16 |
+  "(⥔d)"8 "↹"8 \lcTieStop #10 ##f \lcTieStart #11 #1 #'partial "(" "c" "(c⥎)"8 "⥔"8 "(bz)"8 \lcTieStop #11 ##f "c"8 "(↹h)"8. "b"32 "↹"32 |
+  "(dc)"8 "i"8 "(o⇁z)"8. "(⥔⥎)"16 \lcTieStart #12 #1 #'partial "(." "b" "(.bt)"8 "r"8 "t"8. "g"16 |
+  "(⥔n)"8 \lcTieStop #12 ##f \lcTieStart #13 #1 #'partial "(" "b" "(br)"16 "n"16 "g"8 \lcTieStop #13 ##f "4"16 "g"16 "(ibn)"8 "t"8 "c"8. "z"16 |
+  "(u⥎n)"8 "d"8 "⥎"8 "s"8 \lcTieStart #14 #1 #'partial "(oz" "t" "(ozt)"8 "."8 "i"8. "j"16 |
+  \lcTieStart #15 #2 #'partial "(," "c" "(,c)"8 "o"8 \lcTieStop #14 ##f "(⥔⥎)"8 "o"16. ","32 "(oz)"8 \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "h" "h"8 "b"8. "↹"16 |
+  \lcTieStop #16 ##t \lcTieStart #17 #1 #'partial "(o4↹" "c" "(o4↹c)"8 "⥔"8 \lcTieStart #18 #2 #'partial "(u" "b" "(ub)"8 \lcTieStop #17 ##f "ƒ"32 "⥎"32 "t"16 \lcTieStart #19 #1 #'partial "(" "j" \lcTieStart #20 #3 #'partial "(j" "6" "(j6)"8 \lcTieStart #21 #4 #'single "" "g" "g"8 \lcTieStop #18 ##f "é"16 \lcTieStop #20 ##f \lcTieStart #22 #2 #'single "" "c" "c"16 \lcTieStop #21 ##f \lcTieStart #23 #3 #'single "" "⥎" "⥎"16 "b"16 |
+  "↹"8 \lcTieStop #22 ##f \lcTieStop #23 ##f "(c⥎)"8 "(cz)"8 "h"8 \lcTieStop #19 ##f "(dc)"8 "u"8 "u"8. "o"16 |
   "(edh)"16 "o"16 "⥔"16 "."16 "(é↹)"8 "."8 "(u⥔d)"8 "⥎"8 "(j↹h⥤)"8. "⥤"16 |
   "(idt)"8 "c"8 "d"8. "h"16 "(⥢↹c)"8 "⥙"8 "g"8. "r"16 |
-  "(ibcn)"8 "n"8 "(dz)"8. "⥎"16 "(ut)"16 "c"16 "z"8 "(iz⥎)"8. "c"16 |
-  "(.z)"8 "o"8 "u"8 "."8 "(bdz)"4. "t"8 |
-  "(.dzt)"8 "o"8. "t"16 "⥎"16 "z"16 "(u⥎)"8 "d"8 "n"8 "⥎"8 |
-  "(id⥎)"8 "t"16 "s"16 "(bdƒ)"8. "ƒ"16 "(j⥎)"8 "é"8 "h"8 "z"8 |
-  "(uc)"8 "d"8 "⥔"8. "é"16 "(ob)"16 "c"16 "h"16 "↹"16 "6"16 "↹"16 "d"8 |
-  "e"8. "(d6)"16 "(édh)"8 "↹"16 "."16 "(i⥔d)"8. "u"16 "(.b)"8. "o"16 |
-  "(ah)"16 "(.b)"16 "(⥔é)"16. "(o.)"32 "(é⇁)"16 "a"16 "i"16. "e"32 "(ué⇁c)"8 "d"16 "⇁"16 "(obz)"8 "⇁"16 "d"16 |
-  "(ud⥎)"8 "u"8 "é"16 "t"16 "⥎"16 "t"16 "(ud⥎s)"8. "(⥎s)"16 "(odzt)"8 "."16 "v"16 |
-  "(.é⥎g)"8. "g"16 "(⥣n)"8 "(or)"8 "(u⥎⥥)"16 "é"16 "b"16 "à"16 "d"16 "⥎"16 "t"16 "s"16 |
-  "(.⥤)"16 "d"16 "h"16 "6"16 "z"16 "⥤"16 "r"16 "r"16 "(é⥎gr)"16 "z"16 "6"16 "h"16 "6"16 "⥎"16 "n"16 "d"16 |
-  "(eh)"16 "ƒ"16 "⥎"16 "t"16 "(⥎s)"8 "h"8 "(wt)"8 "h"8 "d"8 "h"16 "b"16 |
-  "(e⇁)"8 "h"8 "⥎"16 "e"16 "o"16. "3"32 "(a⇁h⥎)"8 "i"8 "a"16 "b"16 "ƒ"16 "d"16 |
-  "(ué↹⥎)"32*5 "⥎"32 "t"32 "s"32 "n"16 "d"8 "s"16 "(wdt)"32*5 "b"32 "⇁"32 "d"32 "h"8 "b"16 "d"16 |
-  "(eo⇁)"8 "é"8 "(aoé)"16 "⥎"8 "t"32 "s"32 "(i⥔é’)"8 "t"8 "."32 "t"32 "g"32 "n"32 "r"8 |
-  "e"8 "(hz)"8 "⥎"16 "t"32 "⥎"32 "z"16 "h"16 "i"8 "(hz)"8 "(bhc)"8. "’"16 |
-  "(oh)"8 "a"8 "i"8. "o"16 "(?bh)"4. \skip 8 |
+  "(ibcn)"8 "n"8 \lcTieStart #24 #1 #'partial "(" "d" "(dz)"8. "⥎"16 "(ut)"16 "c"16 "z"8 "(iz⥎)"8. "c"16 |
+  \lcTieStop #24 ##t "(.z)"8 \lcTieStart #25 #1 #'single "" "o" "o"8 "u"8 "."8 "(bdz)"4. \lcTieStop #25 ##f "t"8 |
+  \lcTieStart #26 #1 #'partial "(.dz" "t" "(.dzt)"8 "o"8. \lcTieStop #26 ##f "t"16 "⥎"16 "z"16 \lcTieStart #27 #1 #'partial "(u" "⥎" "(u⥎)"8 "d"8 "n"8 \lcTieStop #27 ##f \lcTieStart #28 #1 #'single "" "⥎" "⥎"8 |
+  "(id⥎)"8 \lcTieStop #28 ##f "t"16 "s"16 "(bdƒ)"8. "ƒ"16 "(j⥎)"8 "é"8 "h"8 "z"8 |
+  \lcTieStart #29 #1 #'partial "(u" "c" "(uc)"8 "d"8 "⥔"8. "é"16 "(ob)"16 \lcTieStop #29 ##f "c"16 "h"16 \lcTieStart #30 #1 #'single "" "↹" "↹"16 \lcTieStart #31 #2 #'single "" "6" "6"16 \lcTieStop #30 ##f "↹"16 \lcTieStart #32 #1 #'single "" "d" "d"8 |
+  "e"8. \lcTieStop #31 ##f \lcTieStop #32 ##f "(d6)"16 "(édh)"8 "↹"16 "."16 \lcTieStart #33 #1 #'partial "(" "i" \lcTieStart #34 #2 #'partial "(i⥔" "d" "(i⥔d)"8. "u"16 \lcTieStart #35 #3 #'chord "" "" "(.b)"8. \lcTieStop #33 ##f "o"16 |
+  \lcTieStop #34 ##t \lcTieStart #36 #1 #'partial "(" "a" "(ah)"16 \lcTieStop #35 ##f "(.b)"16 "(⥔é)"16. "(o.)"32 "(é⇁)"16 \lcTieStop #36 ##f "a"16 "i"16. "e"32 "(ué⇁c)"8 "d"16 "⇁"16 "(obz)"8 "⇁"16 "d"16 |
+  \lcTieStart #37 #1 #'partial "(u" "d" \lcTieStart #38 #2 #'partial "(ud" "⥎" "(ud⥎)"8 "u"8 "é"16 \lcTieStop #38 ##f "t"16 "⥎"16 "t"16 \lcTieStop #37 ##f "(ud⥎s)"8. "(⥎s)"16 "(odzt)"8 "."16 "v"16 |
+  "(.é⥎g)"8. "g"16 "(⥣n)"8 "(or)"8 \lcTieStart #39 #1 #'partial "(u⥎" "⥥" "(u⥎⥥)"16 "é"16 "b"16 "à"16 "d"16 "⥎"16 "t"16 "s"16 |
+  \lcTieStart #40 #2 #'partial "(." "⥤" "(.⥤)"16 "d"16 "h"16 "6"16 \lcTieStart #41 #3 #'single "" "z" "z"16 \lcTieStop #40 ##f "⥤"16 \lcTieStop #39 ##f "r"16 "r"16 \lcTieStart #42 #1 #'partial "(é" "⥎" \lcTieStart #43 #2 #'partial "(é⥎g" "r" "(é⥎gr)"16 \lcTieStop #41 ##f "z"16 "6"16 "h"16 "6"16 \lcTieStop #42 ##f \lcTieStart #44 #1 #'single "" "⥎" "⥎"16 \lcTieStop #43 ##f \lcTieStart #45 #2 #'single "" "n" "n"16 "d"16 |
+  \lcTieStart #46 #3 #'partial "(e" "h" "(eh)"16 \lcTieStop #44 ##f "ƒ"16 "⥎"16 "t"16 \lcTieStop #45 ##f "(⥎s)"8 \lcTieStop #46 ##f \lcTieStart #47 #1 #'single "" "h" "h"8 \lcTieStart #48 #2 #'partial "(w" "t" "(wt)"8 \lcTieStop #47 ##f "h"8 "d"8 "h"16 "b"16 |
+  \lcTieStart #49 #1 #'partial "(" "e" \lcTieStart #50 #3 #'partial "(e" "⇁" "(e⇁)"8 \lcTieStart #51 #4 #'single "" "h" "h"8 \lcTieStop #48 ##f "⥎"16 \lcTieStop #49 ##f "e"16 "o"16. "3"32 \lcTieStop #50 ##f \lcTieStop #51 ##f \lcTieStart #52 #1 #'partial "(a" "⇁" \lcTieStart #53 #2 #'partial "(a⇁" "h" \lcTieStart #54 #3 #'partial "(a⇁h" "⥎" "(a⇁h⥎)"8 "i"8 "a"16 \lcTieStop #52 ##f "b"16 \lcTieStop #54 ##f "ƒ"16 \lcTieStop #53 ##f "d"16 |
+  \lcTieStart #55 #1 #'partial "(ué↹" "⥎" "(ué↹⥎)"32*5 \lcTieStop #55 ##f "⥎"32 "t"32 "s"32 "n"16 "d"8 "s"16 \lcTieStart #56 #1 #'partial "(w" "d" "(wdt)"32*5 \lcTieStop #56 ##f "b"32 "⇁"32 "d"32 "h"8 "b"16 "d"16 |
+  "(eo⇁)"8 "é"8 "(aoé)"16 "⥎"8 "t"32 "s"32 "(i⥔é’)"8 \lcTieStart #57 #1 #'single "" "t" "t"8 "."32 \lcTieStop #57 ##f "t"32 "g"32 "n"32 "r"8 |
+  "e"8 \lcTieStart #58 #1 #'partial "(" "h" "(hz)"8 "⥎"16 "t"32 "⥎"32 \lcTieStart #59 #2 #'single "" "z" "z"16 \lcTieStop #58 ##f \lcTieStart #60 #1 #'single "" "h" "h"16 "i"8 \lcTieStop #59 ##f \lcTieStop #60 ##f "(hz)"8 "(bhc)"8. "’"16 |
+  "(oh)"8 \lcTieStart #61 #1 #'single "" "a" "a"8 "i"8. "o"16 "(?bh)"4. \lcTieStop #61 ##f \skip 8 |
 }
 
 \score {
@@ -364,20 +776,20 @@ parolesAutoB = \lyricmode {
   \skip 8 "h"8 "z"8 "c"16 "h"16 "t"8 "b"8 "(àh)"8 "(b⥎)"16 "é"16 |
   "(bz)"8 "o"16 "h"16 "(hc)"8. "’"16 "(hz)"8 "o"8 "(.bd)"8 "⥔"16 "(o⇁h)"16 |
   "(⥔⇁d)"8 "u"16 "(.b)"16 "(ob⇁)"8 "(⥔é)"16 "d"16 "(.éb)"8 "."16 "i"16 "(a.é)"8 "e"16 "(u⥔)"16 |
-  "(o.b)"8 "u"16 "."16 "é"8 "."16 "(⥔d)"16 "(od)"8 "h"8 "(↹z)"8 "c"16 "h"16 |
-  "(udc)"8. "é"16 "b"8 "(id)"16 "z"16 "(ah)"8 "c"16 "z"16 "(é⥎)"32*5 "z"32 "c"32 "h"32 |
-  "(id)"8 "t"8 "(?bn)"8 "s"16 "t"16 "(eés)"8 "h"8 "(izt)"8. "’"16 |
+  "(o.b)"8 "u"16 \lcTieStart #1 #1 #'single "" "." "."16 "é"8 \lcTieStop #1 ##f "."16 "(⥔d)"16 "(od)"8 "h"8 "(↹z)"8 "c"16 "h"16 |
+  \lcTieStart #2 #1 #'partial "(" "u" \lcTieStart #3 #2 #'partial "(ud" "c" "(udc)"8. "é"16 \lcTieStart #4 #3 #'single "" "b" "b"8 \lcTieStop #2 ##f \lcTieStop #3 ##f "(id)"16 "z"16 "(ah)"8 "c"16 "z"16 \lcTieStop #4 ##f \lcTieStart #5 #1 #'partial "(" "é" \lcTieStart #6 #2 #'partial "(é" "⥎" "(é⥎)"32*5 \lcTieStop #6 ##f "z"32 "c"32 "h"32 |
+  "(id)"8 "t"8 \lcTieStop #5 ##f "(?bn)"8 "s"16 "t"16 "(eés)"8 "h"8 "(izt)"8. "’"16 |
   "(aht)"8 "o"8 "."8 "(⥔⥎)"16 "o"16 "(i⥔’⥎)"8 "t"16 "⥎"16 "(.hz)"8 "é"16 "c"32 "z"32 |
-  "(b’c)"8 "i"8 "⥔"8. "b"16 "(’ct)"2 |
-  "c"8 "z"16 "h"16 "(b’)"8 "à"16 "é"16 "(?h)"8 "c"16 "d"16 "(é↹)"8 "d"16 "(.h)"16 |
+  "(b’c)"8 \lcTieStart #7 #1 #'single "" "i" "i"8 "⥔"8. \lcTieStart #8 #2 #'single "" "b" "b"16 "(’ct)"2 |
+  \lcTieStop #7 ##t \lcTieStop #8 ##t "c"8 "z"16 "h"16 "(b’)"8 "à"16 "é"16 "(?h)"8 "c"16 "d"16 "(é↹)"8 "d"16 "(.h)"16 |
   "(i⥔’)"8 "a"16 "e"16 "(wbh)"8 "6"16 "d"16 "(eb⇁)"16 "o"16 "⥔"16 "."16 "é"8. "o"16 |
-  "(⥔é⇁)"8 "u"16 "(.b)"16 "(.é)"8. "⥔"16 "(.b)"8 "o"8 "u"8 "."16 "b"16 |
-  "(.é↹)"4 "⥔"8 "⥎"16 "’"16 "(.h)"8. "o"16 "(éc)"8. "(,⥔)"16 |
-  "b"8 "t"16 "c"16 "(oz)"8 "h"16 "b"16 "(eé↹)"8 "⥎"16 "h"16 "(uc)"8 "d"16 "é"16 |
+  "(⥔é⇁)"8 \lcTieStart #9 #1 #'single "" "u" "u"16 "(.b)"16 "(.é)"8. "⥔"16 \lcTieStop #9 ##f \lcTieStart #10 #1 #'partial "(." "b" "(.b)"8 "o"8 "u"8 "."16 \lcTieStop #10 ##f "b"16 |
+  "(.é↹)"4 "⥔"8 "⥎"16 "’"16 "(.h)"8. \lcTieStart #11 #1 #'single "" "o" "o"16 "(éc)"8. \lcTieStop #11 ##f \lcTieStart #12 #1 #'chord "" "" "(,⥔)"16 |
+  \lcTieStart #13 #2 #'single "" "b" "b"8 "t"16 "c"16 \lcTieStop #12 ##f "(oz)"8 "h"16 "b"16 \lcTieStop #13 ##f "(eé↹)"8 "⥎"16 "h"16 "(uc)"8 "d"16 "é"16 |
   "(ob)"8 "u"8 "."8 "z"16 "b"16 "(e.é↹)"8. "(⥔d)"16 "(o.d)"8 "h"16 "↹"16 |
   "(u⥔éd)"8 "i"8 "u"8 "n"16 "⥎"16 "(out)"4 "(wo)"8 "h"16 "b"16 |
-  "(eo⇁t)"4. "⥎"16 "(é↹)"16 "(,ébc)"8 "z"16 "(o.h)"16 "(i⥔éh)"8. "’"16 |
-  "(o?bh)"8 "a"8 "i"8 "o"16 "(⥔é’)"16 "(?bh)"2 |
+  \lcTieStart #14 #1 #'partial "(e" "o" \lcTieStart #15 #2 #'partial "(eo" "⇁" "(eo⇁t)"4. "⥎"16 \lcTieStop #14 ##f \lcTieStop #15 ##f "(é↹)"16 "(,ébc)"8 "z"16 "(o.h)"16 "(i⥔éh)"8. "’"16 |
+  \lcTieStart #16 #1 #'partial "(o" "?" \lcTieStart #17 #2 #'partial "(o?" "b" \lcTieStart #18 #3 #'partial "(o?b" "h" "(o?bh)"8 \lcTieStart #19 #4 #'single "" "a" "a"8 "i"8 "o"16 \lcTieStop #16 ##f \lcTieStop #17 ##f \lcTieStop #18 ##f "(⥔é’)"16 "(?bh)"2 \lcTieStop #19 ##t |
 }
 
 \score {
@@ -496,18 +908,18 @@ mg =  { \simultaneous { \bas \ten } }
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoC = \lyricmode {
   \skip 8 "z"8 |
-  "(obhz)"4 "a"8 "⥎"8 "z"8 "c"8 "(ah)"4 "(i⥔’t)"4. "t"8 |
+  \lcTieStart #1 #1 #'partial "(" "o" "(obhz)"4 "a"8 "⥎"8 "z"8 "c"8 "(ah)"4 \lcTieStop #1 ##f "(i⥔’t)"4. "t"8 |
   "(ohzt)"4 "a"2 "(zr)"4 "(u⥎r)"4. "f"8 |
-  "(wr)"4 "t"4 "o"8 "n"8 "(eh)"4 "(és)"4. "(zt)"8 |
-  "(uc⥎)"4 "é"8 "⥎"8 "(jt)"8 "g"8 "(ibcn)"4 "(oz)"4 "h"8 "g"8 |
-  "(⥔g)"16 "h"16 "d"16 "↹"16 "(dc)"16*5 "g"16 "t"16 "⥤"16 "t"4 "(⥔↹ht)"4. "⥤"8 |
-  "(bt)"4 "i"4 "⥔"4 "(b’ct)"2 \skip 8 "c"8 |
+  "(wr)"4 \lcTieStart #2 #1 #'single "" "t" "t"4 \lcTieStart #3 #2 #'single "" "o" "o"8 \lcTieStart #4 #3 #'single "" "n" "n"8 \lcTieStart #5 #4 #'partial "(e" "h" "(eh)"8 \lcTieStop #2 ##f \skip 8 \lcTieStop #3 ##f \lcTieStop #4 ##f \lcTieStart #6 #1 #'partial "(" "é" "(és)"4. \lcTieStop #5 ##f "(zt)"8 |
+  "(uc⥎)"4 \lcTieStop #6 ##f "é"8 "⥎"8 "(jt)"8 "g"8 \lcTieStart #7 #1 #'partial "(ibc" "n" "(ibcn)"4 \lcTieStart #8 #2 #'partial "(o" "z" "(oz)"4 \lcTieStart #9 #3 #'single "" "h" "h"8 \lcTieStop #7 ##f "g"8 |
+  \lcTieStart #10 #1 #'partial "(⥔" "g" "(⥔g)"16 \lcTieStop #9 ##f "h"16 "d"16 "↹"16 \lcTieStop #8 ##f \lcTieStart #11 #2 #'chord "" "" "(dc)"16*5 \lcTieStop #10 ##f "g"16 "t"16 "⥤"16 "t"4 \lcTieStop #11 ##f "(⥔↹ht)"4. "⥤"8 |
+  "(bt)"4 \lcTieStart #12 #1 #'single "" "i" "i"4 "⥔"4 "(b’ct)"2 \lcTieStop #12 ##f \skip 8 "c"8 |
   "(bc)"4 "i"8 "c"8 "(obz)"8 "u"8 "(a⇁h⥎)"8 "c"8 "(idƒt)"4 "(eh⥎s)"8 "i"16 "a"16 |
-  "(ud⥎s)"4 "u"8 "s"8 "t"8 "⥎"8 "(ozt)"4 "(iuz⥎)"4. "c"8 |
-  "(az)"4 "o"8 "s"8 "z"8 "t"8 "(uc)"8 "t"8 "(aht)"4 "o"8 "⥎"8 |
-  "(i⥔’t)"4. "(tf)"8 "(wor)"4. "t"8 "(ets)"4 "(⥔⥎)"8 "s"8 |
-  "(i⥔’⥎t)"4. "’"8 "(.hz)"4. "é"8 "(bhc)"4. "’"8 |
-  "(oh)"4 "a"4 "i"4 "(o?bh)"2 \skip 4 |
+  "(ud⥎s)"4 \lcTieStart #13 #1 #'single "" "u" "u"8 "s"8 "t"8 "⥎"8 "(ozt)"4 \lcTieStop #13 ##f "(iuz⥎)"4. "c"8 |
+  \lcTieStart #14 #1 #'partial "(a" "z" "(az)"4 "o"8 \lcTieStart #15 #2 #'single "" "s" "s"8 "z"8 \lcTieStop #14 ##f \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "t" "t"8 "(uc)"8 \lcTieStop #16 ##f "t"8 "(aht)"4 "o"8 "⥎"8 |
+  "(i⥔’t)"4. \lcTieStart #17 #1 #'partial "(" "t" "(tf)"8 \lcTieStart #18 #2 #'partial "(w" "o" "(wor)"4. \lcTieStop #17 ##f "t"8 "(ets)"4 \lcTieStop #18 ##f "(⥔⥎)"8 "s"8 |
+  \lcTieStart #19 #1 #'partial "(" "i" "(i⥔’⥎t)"4. "’"8 "(.hz)"4. "é"8 "(bhc)"4. "’"8 |
+  \lcTieStop #19 ##t "(oh)"4 \lcTieStart #20 #1 #'single "" "a" "a"4 "i"4 "(o?bh)"2 \lcTieStop #20 ##f \skip 4 |
 }
 
 \score {
@@ -676,32 +1088,32 @@ mg =  { \simultaneous { \bas \ten } }
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoD = \lyricmode {
-  "(aoztr)"16*5 "r"16 "n"16 "s"16 "t"2 "z"4 "g"4 |
+  \lcTieStart #1 #1 #'partial "(ao" "z" \lcTieStart #2 #2 #'partial "(aozt" "r" "(aoztr)"16*5 \lcTieStop #2 ##f "r"16 "n"16 "s"16 "t"2 \lcTieStop #1 ##f "z"4 "g"4 |
   "(i⥔n)"4. "n"8 "(.tn)"2. "r"8 "n"8 |
   "(e.hs)"4. "s"8 "(u⥔ds)"2. "t"4 |
-  "(o.dt)"4 "d"4 "z"4 "e"4 "i"4 "j"4 |
-  "u"4 "⥎"4 "c"4 "⥎"4 "(,t)"4 "c"4 |
-  "(oz)"4 "b"4 "h"4 "z"4 "s"4 "o"4 |
-  "(uc)"4 "t"4 "(ar)"4 "t"4 "(o⥎)"4 "⥙"4 |
+  \lcTieStart #3 #1 #'partial "(" "o" "(o.dt)"4 "d"4 "z"4 \lcTieStop #3 ##f "e"4 "i"4 "j"4 |
+  "u"4 \lcTieStart #4 #1 #'single "" "⥎" "⥎"4 \lcTieStart #5 #2 #'single "" "c" "c"4 \lcTieStop #4 ##f "⥎"4 \lcTieStart #6 #1 #'partial "(," "t" "(,t)"4 \lcTieStop #5 ##f "c"4 |
+  \lcTieStart #7 #2 #'partial "(" "o" "(oz)"4 "b"4 "h"4 \lcTieStart #8 #3 #'single "" "z" "z"4 \lcTieStop #6 ##f \lcTieStart #9 #1 #'single "" "s" "s"4 \lcTieStop #7 ##f "o"4 |
+  \lcTieStop #8 ##t "(uc)"4 \lcTieStop #9 ##f \lcTieStart #10 #1 #'single "" "t" "t"4 "(ar)"4 \lcTieStop #10 ##f "t"4 "(o⥎)"4 "⥙"4 |
   "(i⥔bctf)"1. |
-  "i"4 "⥙"4 "(btf⥙)"2. "⥙"4 |
-  "(ov)"4 "⥙"4 "(é↹r)"2. "r"4 |
+  "i"4 "⥙"4 \lcTieStart #11 #1 #'partial "(" "b" "(btf⥙)"2. "⥙"4 |
+  "(ov)"4 "⥙"4 \lcTieStop #11 ##f "(é↹r)"2. "r"4 |
   "(ud⥙)"4 "o"4 "(⥔↹⥤)"2. "⥤"4 |
-  "(,t)"4 "⥔"4 "b"4 "⥎"8 "z"8 "c"4 "⥎"4 |
-  "(oƒ)"4 "h"4 "s"4 "ƒ"4 "⥎"2 |
-  "(a⥎s)"4 "n"8 "r"8 "(o⥎t)"2. "ƒ"4 |
-  "(e⥎)"4 "o"4 "(éh⥎s)"2. "s"4 |
+  "(,t)"4 "⥔"4 \lcTieStart #12 #1 #'single "" "b" "b"4 "⥎"8 "z"8 "c"4 "⥎"4 |
+  \lcTieStart #13 #2 #'partial "(" "o" "(oƒ)"4 \lcTieStop #12 ##f \lcTieStart #14 #1 #'single "" "h" "h"4 "s"4 "ƒ"4 "⥎"2 |
+  \lcTieStop #14 ##t "(a⥎s)"4 "n"8 "r"8 \lcTieStop #13 ##f \lcTieStart #15 #1 #'partial "(" "o" "(o⥎t)"2. "ƒ"4 |
+  "(e⥎)"4 \lcTieStop #15 ##f "o"4 "(éh⥎s)"2. "s"4 |
   "(uud⥎s)"2 "(od⥎t)"2 "z"4 "n"4 |
   "(whtn)"2 "(ehts)"2. "(h⥎s)"4 |
   "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
-  "(,bc⥎)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
-  "(e⇁)"4 "z"4 "(é⇁c)"2. "c"4 |
+  "(,bc⥎)"2 \lcTieStart #16 #1 #'partial "(" "o" \lcTieStart #17 #2 #'partial "(ob" "h" \lcTieStart #18 #3 #'partial "(obh" "z" "(obhz)"2 "a"8 \lcTieStop #16 ##f "u"8 "a"8 "i"8 |
+  "(e⇁)"4 \lcTieStop #18 ##f "z"4 \lcTieStop #17 ##f "(é⇁c)"2. "c"4 |
   "(i.bc)"8 "h"4. "(⥔éh)"2. "’"4 |
   "(o?bh)"2 "a"2 "w"4 "n"4 |
   "(wohtn)"2 "(ehts)"2. "(h⥎s)"4 |
   "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
-  "(,bc⥎)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
-  "(e⇁)"4 "z"4 "(é⇁c)"2. "c"4 |
+  "(,bc⥎)"2 \lcTieStart #19 #1 #'partial "(" "o" \lcTieStart #20 #2 #'partial "(ob" "h" \lcTieStart #21 #3 #'partial "(obh" "z" "(obhz)"2 "a"8 \lcTieStop #19 ##f "u"8 "a"8 "i"8 |
+  "(e⇁)"4 \lcTieStop #21 ##f "z"4 \lcTieStop #20 ##f "(é⇁c)"2. "c"4 |
   "(i.bc)"8 "h"4. "(⥔éh)"2. "’"4 |
   "(o?bh)"2 "a"1 |
 }
