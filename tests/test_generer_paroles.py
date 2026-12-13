@@ -2214,20 +2214,46 @@ def test_migration_froberger_216_reelle(tmp_path: Path) -> None:
     assert extraction.notes
     assert extraction.avertissements == []
 
-    regles = gp.charger_regles(REGLES)
-    evenements, _ = gp.construire_evenements(extraction, regles)
-    bloc = gp.rendre_paroles(evenements, extraction)
-    sortie = gp.generer_lilycore(
+    # Multi-``\score`` : quatre mouvements isolés, sans référence circulaire.
+    mouvements = extraction.extractions_scores
+    assert len(mouvements) == 4
+    assert repr(extraction)  # aucun ``RecursionError``
+    assert extraction == extraction
+    assert all(mouvement is not extraction for mouvement in mouvements)
+    comptes = [(len(m.barres), len(m.notes)) for m in mouvements]
+    assert [barres for barres, _ in comptes] == [31, 17, 13, 28]
+    assert len(set(comptes)) == 4
+
+    sortie = tmp_path / "froberger-lilycore.ly"
+    resultat = gp.traiter_fichier(
         FROBERGER,
-        tmp_path / "froberger-lilycore.ly",
-        bloc,
-        extraction.version,
-        texte_source=migration.texte,
+        sortie_path=sortie,
+        compiler=True,
+        use_cache=False,
     )
-    compilation = gp.compiler_partition(sortie)
-    assert compilation.code_retour == 0
-    assert not compilation.glyphe_manquant
-    assert compilation.pdf is not None and compilation.pdf.exists()
+    assert resultat.code == 0, resultat.erreur
+    assert resultat.compilation is not None
+    assert resultat.compilation.ok, resultat.compilation.sortie
+    assert not resultat.compilation.barcheck
+    assert not resultat.compilation.glyphe_manquant
+    assert resultat.pdf is not None and resultat.pdf.exists()
+
+    texte1 = sortie.read_text(encoding="utf-8")
+    for suffixe in "ABCD":
+        nom = f"parolesAuto{suffixe}"
+        assert f"{nom} = \\lyricmode" in texte1
+        assert f"\\new Lyrics {{ \\{nom} }}" in texte1
+
+    # Idempotence octet par octet au second passage.
+    sortie2 = tmp_path / "froberger-lilycore-2.ly"
+    resultat2 = gp.traiter_fichier(
+        sortie,
+        sortie_path=sortie2,
+        compiler=False,
+        use_cache=False,
+    )
+    assert resultat2.code == 0, resultat2.erreur
+    assert sortie2.read_text(encoding="utf-8") == texte1
 
 
 SOURCES_ANCIENNES = {
@@ -3882,3 +3908,417 @@ def test_integration_clefs_pianostaff_et_change_staff(tmp_path: Path) -> None:
     assert gp.citer_parole("(?cF)") in bloc  # do4 en clef de fa
     assert gp.citer_parole("(?cG)") in bloc  # do4 en clef d'ut (générique)
     assert gp.citer_parole("(S?f')") in bloc  # accord inter-portées
+
+
+# ---------------------------------------------------------------------------
+# 13. Multi-\score : parser, injection, rapports, anacrouses et agréments
+# ---------------------------------------------------------------------------
+
+
+def _ligne_tsv_note(
+    midi: int = 60,
+    moment: str = "0/1:0/1",
+    duree: str = "1/4",
+    tied: str = "0",
+    staff: str = "s",
+    voice: str = "v",
+    bar: str = "1",
+) -> str:
+    """Ligne ``NOTE`` minimale (12 colonnes historiques)."""
+
+    return "\t".join(
+        [
+            "NOTE",
+            moment,
+            bar,
+            moment,
+            voice,
+            staff,
+            "0",
+            "0",
+            "0",
+            str(midi),
+            duree,
+            tied,
+        ]
+    )
+
+
+def test_parser_tsv_sans_marqueur_score_retrocompatible() -> None:
+    tsv = "\n".join(
+        [
+            "VERSION\t2.26.0",
+            "END\t1/4",
+            "BAR\t0\t1\t1/4\t4/4",
+            _ligne_tsv_note(),
+        ]
+    )
+    extraction = gp._parser_tsv(tsv + "\n")
+    assert extraction.scores == []
+    assert extraction.extractions_scores == [extraction]
+    assert extraction.extractions_scores[0] is extraction
+    assert extraction.version == "2.26.0"
+
+
+def test_parser_tsv_un_seul_marqueur_score() -> None:
+    tsv = "\n".join(
+        [
+            "VERSION\t2.26.0",
+            "SCORE\t1",
+            "END\t1/4",
+            "BAR\t0\t1\t1/4\t4/4",
+            _ligne_tsv_note(),
+        ]
+    )
+    extraction = gp._parser_tsv(tsv + "\n")
+    assert extraction.scores == []
+    assert len(extraction.extractions_scores) == 1
+    assert extraction.extractions_scores[0] is extraction
+
+
+def test_parser_tsv_multi_score_version_et_liaisons_isolees() -> None:
+    tsv = "\n".join(
+        [
+            "VERSION\t2.26.0",
+            "SCORE\t1",
+            "END\t1/4",
+            "BAR\t0\t1\t1/4\t4/4",
+            _ligne_tsv_note(midi=60, tied="0"),
+            "SCORE\t2",
+            "END\t1/4",
+            "BAR\t0\t1\t1/4\t4/4",
+            _ligne_tsv_note(midi=60, tied="1"),
+        ]
+    )
+    extraction = gp._parser_tsv(tsv + "\n")
+    mouvements = extraction.extractions_scores
+    assert len(mouvements) == 2
+    # Version propagée sur chaque mouvement (VERSION n'est que dans le 1er).
+    assert [m.version for m in mouvements] == ["2.26.0", "2.26.0"]
+    # Aucune référence circulaire : repr et égalité sans RecursionError.
+    assert repr(extraction)
+    assert extraction == extraction
+    assert all(m is not extraction for m in mouvements)
+    assert [len(m.barres) for m in mouvements] == [1, 1]
+    # Liaisons isolées par score : la note liée du score 2 est orpheline.
+    assert mouvements[0].notes[0].tied is False
+    assert mouvements[1].notes[0].tied is False
+    assert mouvements[1].notes[0].son_duree == Fraction(1, 4)
+
+
+@pytest.mark.parametrize(
+    ("index", "total", "attendu"),
+    [
+        (0, 1, "parolesAuto"),
+        (0, 2, "parolesAutoA"),
+        (1, 2, "parolesAutoB"),
+        (25, 27, "parolesAutoZ"),
+        (26, 27, "parolesAutoAA"),
+    ],
+)
+def test_nom_variable_score_suffixes(index: int, total: int, attendu: str) -> None:
+    assert gp.nom_variable_score("parolesAuto", index, total) == attendu
+
+
+SOURCE_MULTI_MIDI_ONLY = r'''\version "2.24.4"
+\markup \italic "Reprise"
+\book {
+  \score { \new Staff { \time 4/4 c'1 | } \layout { } }
+  \score { \new Staff { \time 4/4 d'1 | } \layout { } }
+  \score { \new Staff { \time 4/4 e'1 | } \midi { } }
+}
+'''
+
+
+@besoin_lilypond
+def test_multi_score_midi_only_et_markup_sans_accolades(tmp_path: Path) -> None:
+    source = tmp_path / "multi-midi.ly"
+    source.write_text(SOURCE_MULTI_MIDI_ONLY, encoding="utf-8")
+    sortie = tmp_path / "multi-midi-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        source,
+        regles_path=_ecrire_regles_synthetiques(tmp_path),
+        sortie_path=sortie,
+        compiler=True,
+        use_cache=False,
+    )
+    assert resultat.code == 0, resultat.erreur
+    compilation = resultat.compilation
+    assert compilation is not None and compilation.ok, compilation and compilation.sortie
+    assert not compilation.barcheck
+
+    texte = sortie.read_text(encoding="utf-8")
+    assert '\\markup \\italic "Reprise"' in texte
+    assert "parolesAutoA = \\lyricmode" in texte
+    assert "parolesAutoB = \\lyricmode" in texte
+    assert "\\new Lyrics { \\parolesAutoA }" in texte
+    assert "\\new Lyrics { \\parolesAutoB }" in texte
+    assert texte.count("\\new Lyrics") == 2
+    # Le \score MIDI-only ne reçoit aucune ligne de paroles.
+    midi = texte.find("\\midi")
+    debut_score = texte.rfind("\\score", 0, midi)
+    assert "\\new Lyrics" not in texte[debut_score:midi]
+
+
+SOURCE_MULTI_BOOK = r'''\version "2.24.4"
+\book {
+  \bookpart {
+    \score { \new Staff { \time 4/4 c'1 | } \layout { } }
+  }
+  \bookpart {
+    \score { \new Staff { \time 4/4 d'1 | } \layout { } }
+  }
+}
+'''
+
+
+@besoin_lilypond
+def test_multi_score_book_bookpart_et_idempotence(tmp_path: Path) -> None:
+    source = tmp_path / "multi-book.ly"
+    source.write_text(SOURCE_MULTI_BOOK, encoding="utf-8")
+    sortie = tmp_path / "multi-book-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        source,
+        regles_path=_ecrire_regles_synthetiques(tmp_path),
+        sortie_path=sortie,
+        compiler=True,
+        use_cache=False,
+    )
+    assert resultat.code == 0, resultat.erreur
+    compilation = resultat.compilation
+    assert compilation is not None and compilation.ok, compilation and compilation.sortie
+    assert not compilation.barcheck
+
+    texte1 = sortie.read_text(encoding="utf-8")
+    assert texte1.count("\\new Lyrics") == 2
+    assert "\\new Lyrics { \\parolesAutoA }" in texte1
+    assert "\\new Lyrics { \\parolesAutoB }" in texte1
+    # Variables définies au top-level, avant le \book.
+    assert texte1.index("parolesAutoA = \\lyricmode") < texte1.index("\\book")
+    assert texte1.index("parolesAutoB = \\lyricmode") < texte1.index("\\book")
+
+    sortie2 = tmp_path / "multi-book-lilycore-2.ly"
+    resultat2 = gp.traiter_fichier(
+        sortie,
+        regles_path=_ecrire_regles_synthetiques(tmp_path),
+        sortie_path=sortie2,
+        compiler=False,
+        use_cache=False,
+    )
+    assert resultat2.code == 0, resultat2.erreur
+    assert sortie2.read_text(encoding="utf-8") == texte1
+
+
+def test_multi_score_desaccord_leve_valueerror(tmp_path: Path) -> None:
+    source = tmp_path / "mono.ly"
+    source.write_text(
+        '\\version "2.24.4"\n'
+        "\\score { \\new Staff { \\time 4/4 c'1 | } \\layout { } }\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="génération multi-score impossible"):
+        gp.generer_lilycore(
+            source,
+            tmp_path / "mono-lilycore.ly",
+            [
+                ("parolesAutoA", BLOC_SIMPLE),
+                ("parolesAutoB", BLOC_SIMPLE),
+            ],
+            "2.24.4",
+        )
+
+
+SOURCE_RAPPORT_MULTI = r'''\version "2.24.4"
+\score { \new Staff { \time 4/4 r2 d''2 | } \layout { } }
+\score { \new Staff { \time 4/4 d''1 | } \layout { } }
+'''
+
+
+@besoin_lilypond
+def test_rapport_multi_score_ordre_mouvements(tmp_path: Path) -> None:
+    source = tmp_path / "rapport-multi.ly"
+    source.write_text(SOURCE_RAPPORT_MULTI, encoding="utf-8")
+    resultat = gp.traiter_fichier(
+        source,
+        regles_path=_ecrire_regles_synthetiques(tmp_path),
+        sortie_path=tmp_path / "rapport-multi-lilycore.ly",
+        compiler=False,
+        use_cache=False,
+    )
+    assert resultat.code == 0, resultat.erreur
+    rapport = resultat.rapport
+    assert "Mouvements (\\score): 2" in rapport
+    assert "--- Mouvements ---" in rapport
+    assert "Notes (têtes)     : 2" in rapport
+    assert "Attaques          : 2" in rapport
+    assert "Barres |          : 2" in rapport
+    lignes = [ligne for ligne in rapport.splitlines() if "MIDI 74" in ligne]
+    assert len(lignes) == 1
+    # Mvt 1 à t=1/2 contre mvt 2 à t=0 : la première occurrence reste le mvt 1.
+    assert "première à mouvement 1" in lignes[0]
+    assert "mouvement 2" not in lignes[0]
+
+
+SOURCES_ANACROUSES = {
+    "partial_silence_reprise": r'''\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    \partial 4
+    r8 g'8
+    \bar ":..:"
+    c'4 d'4 e'4 f'4 |
+    g'2 r2 |
+  }
+  \layout { }
+}
+''',
+    "repeat_volta_alternative": r'''\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    \partial 4
+    c'8 d'8
+    e'4 f'4 g'4 a'4 |
+    \repeat volta 2 {
+      b'4 c''4 d''4 e''4 |
+    }
+    \alternative {
+      { f''2 r2 | }
+      { \partial 4 g''8 a''8 | }
+    }
+  }
+  \layout { }
+}
+''',
+    "changement_time_partial": r'''\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c'1 |
+    \time 3/4
+    \partial 4
+    d'4
+    e'2. |
+    f'2. |
+  }
+  \layout { }
+}
+''',
+}
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("nom", sorted(SOURCES_ANACROUSES))
+def test_anacrouses_et_reprises_compilent(tmp_path: Path, nom: str) -> None:
+    _, _, compilation, _, texte = _generer_et_compiler(
+        tmp_path, nom, SOURCES_ANACROUSES[nom]
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "\\partial" in texte
+    if nom == "partial_silence_reprise":
+        assert '\\bar ":..:"' in texte
+    elif nom == "repeat_volta_alternative":
+        assert "\\repeat volta 2" in texte
+        assert "\\alternative" in texte
+    else:
+        assert "\\time 3/4" in texte
+
+
+SOURCE_GRACES_POLY = r'''\version "2.24.4"
+\score {
+  \new PianoStaff <<
+    \new Staff = "md" { \time 4/4 \grace { d'8 e'8 } c'1 | }
+    \new Staff = "mg" { \clef bass \time 4/4 \grace { s8. g16 } c1 | }
+  >>
+  \layout { }
+}
+'''
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("agrements", [False, True])
+def test_agrements_graces_polyphoniques_chevauchees(
+    tmp_path: Path, agrements: bool
+) -> None:
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, f"graces-poly-{agrements}", SOURCE_GRACES_POLY, agrements=agrements
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    if agrements:
+        assert "\\lower #0.4" in bloc
+        # Durées exactes 8, 16, 16 (écarts entre groupes de grâces).
+        assert "}8" in bloc
+        assert bloc.count("}16") == 2
+    else:
+        # Une seule durée totale (jamais la somme des grâces chevauchantes).
+        assert "\\grace { \\skip 4 }" in bloc
+        assert "\\skip 16*5" not in bloc
+
+
+SOURCES_GRACE_CIBLE = {
+    "grace_avant_silence": r'''\version "2.24.4"
+\score {
+  \new Staff { \time 2/4 \grace { d'16 } r2 | c'2 | }
+  \layout { }
+}
+''',
+    "grace_avant_note_liee": r'''\version "2.24.4"
+\score {
+  \new Staff { \time 4/4 c'1~ | \grace { d'16 } c'1 | }
+  \layout { }
+}
+''',
+}
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("nom", sorted(SOURCES_GRACE_CIBLE))
+@pytest.mark.parametrize("agrements", [False, True])
+def test_agrements_grace_avant_silence_et_note_liee(
+    tmp_path: Path, nom: str, agrements: bool
+) -> None:
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path,
+        f"{nom}-{agrements}",
+        SOURCES_GRACE_CIBLE[nom],
+        agrements=agrements,
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    if agrements:
+        assert "\\lower #0.4" in bloc
+    else:
+        assert "\\grace { \\skip 16 }" in bloc
+
+
+SOURCE_AFTERGRACE = r'''\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    \afterGrace c'1 { d'16 e'16 } |
+    f'1 |
+  }
+  \layout { }
+}
+'''
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("agrements", [False, True])
+def test_agrements_aftergrace(tmp_path: Path, agrements: bool) -> None:
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, f"aftergrace-{agrements}", SOURCE_AFTERGRACE, agrements=agrements
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    # La grâce suit la note principale de 3/4 : 2. (3/4) + \skip 4 (1/4) = 1.
+    assert '"L"2.' in bloc
+    assert bloc.index('"L"2.') < bloc.index("\\grace")
+    assert valeur_lilypond("2.") + valeur_lilypond("4") == Fraction(1)
+    if agrements:
+        assert "\\lower #0.4" in bloc
+    else:
+        assert "\\grace { \\skip 8 }" in bloc

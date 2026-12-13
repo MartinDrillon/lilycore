@@ -1,4 +1,4 @@
-\version "2.24.4"
+\version "2.26.0"
 global = {
     \time 2/2
     \partial 4*2 s2
@@ -9,25 +9,25 @@ global = {
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAuto = \lyricmode {
-  \skip 8. "⇁"16 "d"8. "h"16 |
-  "u"8 "h"8 "c"8 "d"8 "(ié)"8. "c"16 "z"8. "⥙"16 |
-  "o"8. "⥙"16 "d"8 "⇁"16 "."32*2/3 "é"32*2/3 "⥤"32*2/3 "(.é)"8. "⇁"16 "d"8. "h"16 |
-  "⥣"8 "h"8 "d"8 "é"8 \grace { \markup { \lower #0.4 \fontsize #-3 "." }8 } "5"8. "⥙"16 "(é7)"8. "s"16 |
-  \grace { \markup { \lower #0.4 \fontsize #-3 "s" }8 } "(.7)"8. "d"16 "h"8. "(c⥙)"16 "⥙"8. "c"16 \markup \concat { "(" "c" \lower #0.4 \fontsize #-3 "hch" "⥙" \lower #0.4 \fontsize #-3 "z⥙z" ")" }8 "d"16 "c"16 |
-  "é"8 "c"8 "h"8. "d"16 \grace { \markup { \lower #0.4 \fontsize #-3 "d" }8 } "(⥔⥎)"8. "h"16 "c"8. "z"16 |
-  "u"8 "z"8 "6"16 "⥎"16 "d"16 "é"16 \grace { \markup { \lower #0.4 \fontsize #-3 "é" }8 } "(o.⥤)"8. "d"16 "h"8. "c"16 |
-  "a"8 "c"8 "h"16 "⥤"16 "⥎"16 "."16 \grace { \markup { \lower #0.4 \fontsize #-3 "." }8 } "(u⥣é)"8. "⥎"16 "d"8. "’"16 |
-  \grace { \markup { \lower #0.4 \fontsize #-3 "’" }8 } "(4d)"4 "(.h)"8 "(ué)"16 "c"16 "a"8 "."8 "(e⥤)"8 "c"16 "h"16 |
-  \grace { \markup { \lower #0.4 \fontsize #-3 "h" }8 } "(ué⥎c)"8. "a"16 "u"8. "o"16 "⥣"8. "⥙"16 "7"8. "s"16 |
-  "(5éd)"8. "⥙"16 "7"8. "s"16 \grace { \markup { \lower #0.4 \fontsize #-3 "z" }8 } "(ué⥎6)"8 "z"16 "6"16 \grace { \markup { \lower #0.4 \fontsize #-3 "6" }8 } "(⥤z)"8 "é"16 "⥙"16 |
-  \grace { \markup { \lower #0.4 \fontsize #-3 "⥙" }8 } "(.7)"4 \grace { \markup { \lower #0.4 \fontsize #-3 "⥙" }8 } "z"8 "u"8 "o"8. "t"16 "s"8. "n"16 |
-  "(?bc)"8. "t"16 "s"8. "n"16 \grace { \markup { \lower #0.4 \fontsize #-3 "⥙" }8 } "(obdƒ)"8. \grace { \markup { \lower #0.4 \fontsize #-3 "n" }16 \markup { \lower #0.4 \fontsize #-3 "r" }16 } "⥥"16 \markup \concat { "(" "⥎" "⥥" \lower #0.4 \fontsize #-3 "r⥥r" ")" }8 "b"16 "n"16 |
-  \markup \concat { "(" "é" "n" \lower #0.4 \fontsize #-3 "fnf" ")" }8. "t"16 "⥙"8 "t"32 "f"32 "n"32 "r"32 \grace { \markup { \lower #0.4 \fontsize #-3 "r" }8 } "(n⥥)"8. "u"16 "o"8. "(⥣⥥)"16 |
-  "(oz7n⥥)"4 "."8. "r"16 "(z7r)"8. ","16 "u"8. "(or)"16 |
-  "(uz⥙fr)"8 "⥣"16 "v"16 "⥥"16 "r"16 "n"16 "f"16 "(dc⥙n)"8. "s"16 "7"16*2/3 "⥙"16*2/3 "z"16*2/3 "c"16*2/3 "h"16*2/3 "d"16*2/3 |
-  "(.h7)"8 "o"16 "⥙"16 "z"16 "c"16 "h"16 "d"16 "(éc)"8. "."32 "⥣"32 "o"16 "u"16 "a"16 "4"16 |
-  "⥔"4. "h"16*2/3 "d"16*2/3 "h"16*2/3 \markup \concat { "(" "⥢" "⇁" "c" \lower #0.4 \fontsize #-3 "hch" ")" }4. "d"16*2/3 "h"16*2/3 "⇁"16*2/3 |
-  \grace { \markup { \lower #0.4 \fontsize #-3 "⇁" }8 } "(id)"8 "."8 "⥣"8 "é"8 "(u⥣)"2 |
+  \skip 8. "↹"16 "d"8. "h"16 |
+  "u"8 "h"8 "c"8 "d"8 "(ié)"8. "c"16 "z"8. "⥎"16 |
+  "o"8. "⥎"16 "d"8 "↹"16 "."32*2/3 "é"32*2/3 "4"32*2/3 "(.é)"8. "↹"16 "d"8. "h"16 |
+  "⥔"8 "h"8 "d"8 "é"8 \grace { \skip 8 } "⥣"8. "⥎"16 "(é⥤)"8. "s"16 |
+  \grace { \skip 8 } "(.⥤)"8. "d"16 "h"8. "(c⥎)"16 "⥎"8. "c"16 "(hz)"8 "d"16 "c"16 |
+  "é"8 "c"8 "h"8. "d"16 \grace { \skip 8 } "(e?c')"8. "h"16 "c"8. "z"16 |
+  "u"8 "z"8 "6"16 "?c'"16 "d"16 "é"16 \grace { \skip 8 } "(o.4)"8. "d"16 "h"8. "c"16 |
+  "a"8 "c"8 "h"16 "4"16 "?c'"16 "."16 \grace { \skip 8 } "(u⥔é)"8. "?c'"16 "d"8. "’"16 |
+  \grace { \skip 8 } "(⥢d)"4 "(.h)"8 "(ué)"16 "c"16 "a"8 "."8 "(↼4)"8 "c"16 "h"16 |
+  \grace { \skip 8 } "(ué?c'c)"8. "a"16 "u"8. "o"16 "⥔"8. "⥎"16 "⥤"8. "s"16 |
+  "(⥣éd)"8. "⥎"16 "⥤"8. "s"16 \grace { \skip 8 } "(uéà6)"8 "z"16 "6"16 \grace { \skip 8 } "(4z)"8 "é"16 "⥎"16 |
+  \grace { \skip 8 } "(.⥤)"4 \grace { \skip 8 } "z"8 "u"8 "o"8. "t"16 "s"8. "n"16 |
+  "(?bc)"8. "t"16 "s"8. "n"16 \grace { \skip 8 } "(obdƒ)"8. \grace { \skip 8 } "⥙"16 "(àr)"8 "b"16 "n"16 |
+  "(ég)"8. "t"16 "⥎"8 "t"32 "g"32 "n"32 "r"32 \grace { \skip 8 } "(n⥙)"8. "u"16 "o"8. "(⥔⥙)"16 |
+  "(oz⥤n⥙)"4 "."8. "r"16 "(z⥤r)"8. "j"16 "u"8. "(or)"16 |
+  "(uz⥎gr)"8 "⥔"16 "v"16 "⥙"16 "r"16 "n"16 "g"16 "(dc⥎n)"8. "s"16 "⥤"16*2/3 "⥎"16*2/3 "z"16*2/3 "c"16*2/3 "h"16*2/3 "d"16*2/3 |
+  "(.h⥤)"8 "o"16 "⥎"16 "z"16 "c"16 "h"16 "d"16 "(éc)"8. "."32 "⥔"32 "o"16 "u"16 "a"16 "⥢"16 |
+  "e"4. "h"16*2/3 "d"16*2/3 "h"16*2/3 "(?a,,↹h)"4. "d"16*2/3 "h"16*2/3 "↹"16*2/3 |
+  \grace { \skip 8 } "(id)"8 "."8 "⥔"8 "é"8 "(u⥔)"2 |
 }
 
 \score {
@@ -132,5 +132,5 @@ parolesAuto = \lyricmode {
     breakbefore = ##t
   }
   \layout { indent = 1.0\cm }
-  \midi { \context { \Score tempoWholesPerMinute = #(ly:make-moment 80 4) } }
+  \midi { \tempo 4 = 80 }
 }

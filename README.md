@@ -28,7 +28,12 @@ multi-versions dans la GUI, la barre d'état « LilyPond 2.26.0 » /
 et la migration `convert-ly` (copie de travail, inclusions récursives,
 heuristique sans `\version`, repli unique), ainsi que les +48 tests des
 règles par clef (`ClefFa` / `ClefSol`), de la tolérance d'espace avant
-l'octave (`do 4`) et de la colonne `clefGlyph` de `extract_events.ly`. Reste
+l'octave (`do 4`) et de la colonne `clefGlyph` de `extract_events.ly`.
+Revalidé N1 après support multi-`\score` et synchronisation exacte des notes
+d'agrément : **236 passed** (`python -m pytest lilypond/tests/ -q`), dont
+100 % des 24 nouveaux tests multi-`\score` / anacrouses / reprises / `\grace`
+et 26/26 sur `test_interface_paroles.py` ; 3 échecs préexistants, dus
+uniquement au `regles.txt` local non modifié. Reste
 à valider manuellement par
 l'humain : l'interaction réelle à la souris dans l'Explorateur Windows
 (double-clic sur `lilycore_gui.bat` + glisser-déposer visuel). Par défaut le
@@ -110,7 +115,9 @@ premier bloc `<< ... >>` de portées, sinon en enveloppant une portée unique
 `->`/`^>`/`_>`, expressions Scheme `#(...)`, accords `<...>` et blocs
 `{...}` imbriqués ; l'opération est **idempotente** (vérifiée octet par octet
 au 2e passage : l'en-tête commenté « Généré automatiquement » est absorbé,
-aucun doublon de `\lyricmode` ni de `\new Lyrics`). Le PDF
+aucun doublon de `\lyricmode` ni de `\new Lyrics`). En multi-`\score`, une
+variable par mouvement (`parolesAutoA`, `parolesAutoB`…) est générée à la
+place — voir « Partitions multi-`\score` » ci-dessous. Le PDF
 `<nom>-lilycore.pdf` est compilé en plus (et `.mid` si la source a un bloc
 `\midi`).
 
@@ -128,6 +135,40 @@ LilyPond et état de la compilation. Les sections « Hauteurs sans symbole » et
 de chaque note (règle `ClefFa`/`ClefSol` ou générique) et les collisions de
 symboles sont calculées sur tous les espaces confondus.
 
+## Partitions multi-`\score` (plusieurs mouvements, validé N1)
+
+- `extract_events.ly` produit un TSV étendu : marqueur `SCORE\t<index>`
+  (1, 2, 3…) pour chaque `\score` imprimable (`\layout` actif) ; le premier
+  score écrit aussi `VERSION\t<version>` en mode `"w"`, les suivants
+  s'ajoutent en mode `"a"` dans le même TSV, avec remise à zéro complète de
+  l'état (y compris `extract-voice-serial`) et résolution des liaisons isolée
+  par mouvement.
+- `_parser_tsv` lit les marqueurs `SCORE` (rétrocompatible avec un TSV sans
+  marqueur), isole les liaisons par mouvement et expose
+  `Extraction.scores` / `Extraction.extractions_scores`.
+- Mono-`\score` : la variable générée reste `parolesAuto` (rétrocompatible,
+  `--nom-variable` inchangé). Multi-`\score` (N ≥ 2) : une variable
+  `\lyricmode` distincte par mouvement, nommée par `nom_variable_score` avec
+  un suffixe purement alphabétique valide en LilyPond : `parolesAutoA`,
+  `parolesAutoB`…, `parolesAutoZ`, puis `parolesAutoAA`…
+- `\score` imprimables (`_trouver_scores_imprimables`) : les
+  `\score { … \midi {} }` sans `\layout` et les `\score` situés dans un
+  `\markup`/`\markuplist` sont exclus.
+- Placement top-level : chaque variable est insérée avant son `\score` quand
+  celui-ci est top-level, ou toutes groupées avant le `\book`/`\bookpart`
+  englobant quand les `\score` sont imbriqués ; l'opération reste
+  **idempotente octet par octet** au second passage. Un désaccord entre le
+  nombre de mouvements extraits et le nombre de `\score` imprimables trouvés
+  lève un `ValueError` explicite.
+- Rapport multi-mouvements : ligne `Mouvements (\score): N`, totaux agrégés,
+  section `--- Mouvements ---` (par variable : notes, attaques, barres,
+  événements, fin) et localisation préfixée du numéro de mouvement
+  (`mouvement k, mesure …`).
+- Validé N1 par compilation réelle sous LilyPond 2.26.0 de
+  `docs/exemple/Johann-Jakob-Froberger-1616-1667-Suite-VII-in-E-minor-lilycore.ly`
+  (EXIT 0, 0 barcheck, 0 avertissement) : 4 mouvements, `parolesAutoA..D`,
+  idempotence octet par octet vérifiée.
+
 Options CLI réelles :
 
 | Option | Effet |
@@ -135,7 +176,7 @@ Options CLI réelles :
 | `--regles FICHIER` | fichier de règles (défaut : `regles.txt` à côté du script) |
 | `--sortie F` | nom du fichier généré (défaut : `<nom>-lilycore.ly` à côté de la source) — **mode fichier unique uniquement** (refusé en mode lot, code 2) |
 | `--nom-variable NOM` | nom de la variable `\lyricmode` générée (défaut `parolesAuto`) |
-| `--agrements` / `--no-agrements` | notes d'agrément affichées en petit exposant bas (`\markup { \lower #0.4 \fontsize #-3 ... }`) vs masquées (`\grace { \skip <durée> }`, synchronisation conservée) — défaut : masquées |
+| `--agrements` / `--no-agrements` | notes d'agrément affichées en petit exposant bas (`\markup { \lower #0.4 \fontsize #-3 ... }`) vs masquées (`\grace { \skip <durée> }`, synchronisation conservée) — défaut : masquées. Synchronisation exacte dans les deux modes : durée totale `-g_0` en mode masqué (jamais la somme des durées individuelles, qui double les grâces polyphoniques chevauchantes), durées exactes par écart entre décalages en mode affiché ; `\grace`/`\acciaccatura`/`\appoggiatura` devant un silence, une note liée ou dans un `\afterGrace` pris en charge |
 | `--ornements` / `--no-ornements` | applique les règles `ornement.<nom>` de `regles.txt` (voir ci-dessous) — défaut : activés |
 | `--inverser-armure` / `--no-inverser-armure` | échange, si l'armure comporte des altérations, le symbole de chaque hauteur altérée par l'armure avec celui de la hauteur naturelle/bécarre du même degré (voir « Inversion selon l'armure » ci-dessous) — défaut : activé |
 | `--no-compile` | génère le `.ly` sans compiler le PDF |
@@ -352,6 +393,13 @@ modifiés.
   « hors mesure » sans division par zéro).
 - Unissons simultanés entre les deux mains : une seule attaque, tenue
   jusqu'au relâchement de la plus longue des deux mains.
+- Notes d'agrément synchronisées exactement (`\grace`, `\acciaccatura`,
+  `\appoggiatura`, `\afterGrace`) : en mode masqué (défaut), durée totale
+  exacte `-g_0` couverte par `\grace { \skip … }` — jamais la somme des durées
+  individuelles, qui double compterait les grâces polyphoniques chevauchantes ;
+  en mode affiché (`--agrements`), durées exactes obtenues par écart entre
+  décalages de grâces. Une grace précédant un silence, une note liée ou
+  placée dans un `\afterGrace` est prise en charge.
 - Ornements baroques extraits par voix (`step-notes`/`step-arts` isolés par
   contexte `Voice`, jamais mélangés entre voix) : `articulation-event`,
   début de trille étendue (`trill-span-event` START → `trill`), articulations
@@ -387,7 +435,16 @@ généré.
   (placement : entre les portées d'un `PianoStaff`/`GrandStaff`, premier
   bloc `<< ... >>`, ou enveloppement d'une portée unique) + option
   `inverser_armure` (défaut activé ; `--inverser-armure` /
-  `--no-inverser-armure`, `midi_symbole_armure`).
+   `--no-inverser-armure`, `midi_symbole_armure`) + support multi-`\score`
+   (marqueurs `SCORE` du TSV, `Extraction.scores` /
+   `Extraction.extractions_scores`, `nom_variable_score` → `parolesAutoA`,
+   `parolesAutoB`…, `_trouver_scores_imprimables` excluant les `\score`
+   MIDI seuls et ceux des `\markup`, placement top-level avant le `\score`
+   ou groupé avant le `\book`/`\bookpart`, idempotent octet par octet,
+   rapport multi-mouvements avec `mouvement k, mesure …`) + synchronisation
+   exacte des notes d'agrément (`\grace`/`\acciaccatura`/`\appoggiatura`/
+   `\afterGrace` : `-g_0` total en mode masqué, durées exactes par écart de
+   décalages en mode `--agrements`).
 - `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
   `GestionnaireDropWin32` : `WM_DROPFILES` via `SetWindowSubclass` + file
   `queue.Queue` lue par `root.after`, zéro appel `_tkinter` dans le callback
@@ -408,18 +465,25 @@ généré.
    `Voice`, `articulation-event`, `trill-span-event` START → `trill`,
     articulations d'accords, `keyAlterations`, et glyphe de clef actif
     (`clefGlyph` en 15e colonne TSV de `NOTE`, lu sur le `Staff` parent avec
-    repli sur le contexte ; rétrocompatible 12/13/14 colonnes).
+    repli sur le contexte ; rétrocompatible 12/13/14 colonnes) ; format TSV
+    étendu multi-`\score` : `VERSION\t<ver>` écrit par le 1er score (mode
+    `"w"`) puis `SCORE\t<index>` par `\score` imprimable (ajout mode `"a"`),
+    remise à zéro complète de l'état par score (`extract-voice-serial`
+    inclus) et liaisons résolues isolément par mouvement.
  - `regles.txt` : liste chromatique `la1..do6` (52 demi-tons, tous complétés)
    + paramètres de présentation + règles `ornement.<nom>`
    (`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0`,
    `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
    `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
    accepté : `do 4`).
-  - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-    216 tests `pytest` au total, validés N1 216/216 via
-    `python -m pytest lilypond/tests/ -q` (216 passed, 0 failed, 0 skipped,
-    en ~170 s avec LilyPond 2.26.0 réel), incluant le test réel Win32
-    `PostMessageW(WM_DROPFILES)` pendant
+   - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
+     236 tests `pytest` au total, validés N1 via
+     `python -m pytest lilypond/tests/ -q` (236 passed — dont 100 % des 24
+     nouveaux tests multi-`\score`/anacrouses/reprises/`\grace` et 26/26 sur
+     `test_interface_paroles.py` — et 3 échecs préexistants dus uniquement au
+     `regles.txt` local non modifié ; jalon précédent : 216/216, 0 failed,
+     0 skipped, en ~170 s avec LilyPond 2.26.0 réel), incluant le test réel
+     Win32 `PostMessageW(WM_DROPFILES)` pendant
     `mainloop()` (relancé 3× sans crash), les tests réels de migration
     `convert-ly` (Froberger 2.16, partitions anciennes synthétiques, sources
     sans `\version`, `Not smart enough to convert` non bloquant) et les +48

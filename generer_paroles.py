@@ -31,7 +31,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 # ---------------------------------------------------------------------------
 # Constantes
@@ -157,10 +157,20 @@ class Extraction:
     cache_utilise: bool = False
     avertissements: list[str] = field(default_factory=list)
     migration: ResultatMigration | None = None
+    # Un fichier multi-``\score`` expose ici chaque mouvement isolé ; un
+    # fichier mono-``\score`` garde ``scores`` vide (aucune référence
+    # circulaire, ``scores`` ne contient jamais l'instance racine).
+    scores: list[Extraction] = field(default_factory=list)
 
     @property
     def moments_barres(self) -> list[Fraction]:
         return [b.moment for b in self.barres]
+
+    @property
+    def extractions_scores(self) -> list[Extraction]:
+        """Mouvements extraits (``[self]`` en mono-``\\score``)."""
+
+        return list(self.scores) if self.scores else [self]
 
 
 @dataclass
@@ -1494,21 +1504,24 @@ def _parser_signature(texte: str) -> tuple[int, int]:
     return n, d
 
 
-def _parser_tsv(texte: str) -> Extraction:
+def _parser_tsv_score(lignes: list[str]) -> Extraction:
+    """Parse le TSV d'un seul ``\\score`` (liaisons et attaques isolées)."""
+
     version = ""
     end = Fraction(0)
     barres: list[Barre] = []
     notes: list[Note] = []
 
-    for numero, ligne in enumerate(texte.splitlines(), start=1):
+    for numero, ligne in enumerate(lignes, start=1):
         if not ligne.strip():
             continue
         champs = ligne.split("\t")
         type_ = champs[0]
         if type_ == "VERSION":
             version = champs[1] if len(champs) > 1 else ""
-        elif type_ == "END":
-            end, _ = _moment(champs[1])
+        elif type_ in ("SCORE", "END"):
+            if type_ == "END":
+                end, _ = _moment(champs[1])
         elif type_ == "BAR":
             if len(champs) < 5:
                 raise ValueError(f"ligne BAR incomplète ({numero}) : {ligne!r}")
@@ -1593,6 +1606,57 @@ def _parser_tsv(texte: str) -> Extraction:
         barres=barres,
         notes=notes,
         attaques=attaques,
+    )
+
+
+def _parser_tsv(texte: str) -> Extraction:
+    """Parse le TSV, éventuellement multi-``\\score`` (marqueurs ``SCORE``).
+
+    Sans marqueur ``SCORE`` (ou avec un seul), renvoie directement l'unique
+    :class:`Extraction`, ce qui conserve le comportement historique. Avec
+    plusieurs marqueurs, la racine reprend les champs du premier mouvement et
+    expose tous les mouvements dans ``scores`` (sans référence circulaire).
+    """
+
+    segments: list[list[str]] = []
+    courant: list[str] = []
+    for ligne in texte.splitlines():
+        champs = ligne.split("\t")
+        if champs[0] == "SCORE":
+            # Le premier marqueur suit VERSION : ne pas isoler l'en-tête dans
+            # un faux mouvement vide (il reste en tête du premier segment).
+            if courant and any(
+                ligne_interne.split("\t")[0] in ("END", "BAR", "NOTE")
+                for ligne_interne in courant
+            ):
+                segments.append(courant)
+                courant = []
+            continue
+        courant.append(ligne)
+    if courant or not segments:
+        segments.append(courant)
+
+    extractions = [_parser_tsv_score(segment) for segment in segments]
+    if len(extractions) == 1:
+        return extractions[0]
+
+    # ``VERSION`` n'apparaît parfois que dans le premier segment : propager la
+    # version sur chaque mouvement (sans quoi les suivants seraient « inconnus »).
+    version = next((ext.version for ext in extractions if ext.version), "")
+    for ext in extractions:
+        if not ext.version and version:
+            ext.version = version
+
+    # Racine distincte de ``extractions[0]`` : ``scores`` ne contient jamais
+    # l'instance racine (aucune référence circulaire pour ``repr()``/``==``).
+    premier = extractions[0]
+    return Extraction(
+        version=version or premier.version,
+        end=premier.end,
+        barres=premier.barres,
+        notes=premier.notes,
+        attaques=premier.attaques,
+        scores=extractions,
     )
 
 
@@ -2127,6 +2191,44 @@ def _accidentelles_avant(
     return table
 
 
+def _formater_graces(
+    groupes_grace: list[tuple[Fraction, list[Note]]],
+    regles: Regles,
+    agrements: bool,
+    inverser_armure: bool,
+) -> str | None:
+    """Préfixe ``\\grace { ... }`` d'un instant, aligné sur la durée réelle.
+
+    ``groupes_grace`` contient des couples ``(décalage, notes)`` triés par
+    décalage croissant (``g_0 < g_1 < ... < 0``). Sans affichage, un unique
+    ``\\skip`` couvre la durée totale ``-g_0`` (jamais la somme des durées
+    individuelles, qui double les grâces polyphoniques chevauchantes). Avec
+    affichage, chaque groupe reçoit exactement l'écart au groupe suivant, si
+    bien que la somme vaut encore ``-g_0``.
+    """
+
+    groupes = [(g, notes) for g, notes in groupes_grace if notes]
+    if not groupes:
+        return None
+    duree_totale = -groupes[0][0]
+    if duree_totale <= 0:
+        return None
+    if not agrements:
+        return f"\\grace {{ \\skip {formater_duree(duree_totale)} }}"
+
+    tokens: list[str] = []
+    for index, (decalage, notes) in enumerate(groupes):
+        suivant = groupes[index + 1][0] if index + 1 < len(groupes) else Fraction(0)
+        duree = suivant - decalage
+        if duree <= 0:
+            continue
+        syllabe = _syllabe_agrement(notes, regles, inverser_armure)
+        tokens.append(f"{syllabe}{formater_duree(duree)}")
+    if not tokens:
+        return None
+    return "\\grace { " + " ".join(tokens) + " }"
+
+
 def construire_evenements(
     extraction: Extraction,
     regles: Regles,
@@ -2166,6 +2268,11 @@ def construire_evenements(
     frontieres: set[Fraction] = {Fraction(0), fin_effective}
     for attaque in attaques:
         frontieres.add(attaque.moment)
+    # Un \grace ou \afterGrace peut précéder un silence ou une note liée :
+    # sans frontière à son moment principal, son préfixe serait perdu.
+    for moment_grace in graces:
+        if Fraction(0) <= moment_grace < fin_effective:
+            frontieres.add(moment_grace)
     for barre in extraction.barres:
         if Fraction(0) < barre.moment < fin_effective:
             frontieres.add(barre.moment)
@@ -2180,50 +2287,30 @@ def construire_evenements(
             frontieres.add(fin_son)
 
     ordonnees = sorted(frontieres)
+    attaques_par_moment = {attaque.moment: attaque for attaque in attaques}
     evenements: list[Evenement] = []
     for debut, fin in zip(ordonnees, ordonnees[1:]):
         if fin <= debut:
             continue
-        attaque = next((a for a in attaques if a.moment == debut), None)
+        prefixe_grace = _formater_graces(
+            graces.get(debut, []), regles, agrements, inverser_armure
+        )
+        attaque = attaques_par_moment.get(debut)
         if attaque is None:
+            morceaux = []
+            if prefixe_grace is not None:
+                morceaux.append(prefixe_grace)
+            morceaux.append(f"\\skip {formater_duree(fin - debut)}")
             evenements.append(
                 Evenement(
                     debut=debut,
                     fin=fin,
-                    texte=f"\\skip {formater_duree(fin - debut)}",
+                    texte=" ".join(morceaux),
                     est_attaque=False,
                 )
             )
             continue
 
-        prefixes: list[str] = []
-        groupes_grace = graces.get(debut, [])
-        if groupes_grace:
-            if agrements:
-                tokens_grace: list[str] = []
-                for _, notes_grace in groupes_grace:
-                    if not notes_grace:
-                        continue
-                    duree = max(n.duree for n in notes_grace)
-                    syllable = _syllabe_agrement(
-                        notes_grace, regles, inverser_armure
-                    )
-                    tokens_grace.append(f"{syllable}{formater_duree(duree)}")
-                if tokens_grace:
-                    prefixes.append(
-                        "\\grace { " + " ".join(tokens_grace) + " }"
-                    )
-            else:
-                # Un seul \skip pour toute la durée d'agrément : aucun texte,
-                # même temps consommé, synchronisation PianoStaff préservée.
-                duree_totale = sum(
-                    (max(n.duree for n in notes) for _, notes in groupes_grace if notes),
-                    Fraction(0),
-                )
-                if duree_totale > 0:
-                    prefixes.append(
-                        f"\\grace {{ \\skip {formater_duree(duree_totale)} }}"
-                    )
         parole = formater_groupe(
             attaque.notes,
             regles,
@@ -2233,7 +2320,10 @@ def construire_evenements(
             ),
             inverser_armure=inverser_armure,
         )
-        morceaux = prefixes + [f"{parole}{formater_duree(fin - debut)}"]
+        morceaux = []
+        if prefixe_grace is not None:
+            morceaux.append(prefixe_grace)
+        morceaux.append(f"{parole}{formater_duree(fin - debut)}")
         evenements.append(
             Evenement(
                 debut=debut,
@@ -2264,6 +2354,31 @@ def rendre_lignes(evenements: list[Evenement], extraction: Extraction) -> list[s
         # « | » final, qui déclencherait un barcheck contre une mesure pleine.
         lignes.append("  " + " ".join(morceaux))
     return lignes
+
+
+def _suffixe_alphabetique(index: int) -> str:
+    """Suffixe bijectif ``0->A, 25->Z, 26->AA`` (lettres ASCII uniquement).
+
+    Un identifiant LilyPond sans guillemets n'accepte ni chiffre ni ``_`` :
+    ``parolesAuto1`` échoue, ``parolesAutoA`` compile proprement.
+    """
+
+    if index < 0:
+        raise ValueError(f"index de score négatif : {index}")
+    lettres: list[str] = []
+    nombre = index + 1
+    while nombre > 0:
+        nombre, reste = divmod(nombre - 1, 26)
+        lettres.append(chr(ord("A") + reste))
+    return "".join(reversed(lettres))
+
+
+def nom_variable_score(nom_base: str, index: int, total: int) -> str:
+    """Nom LilyPond d'un mouvement (suffixe alphabétique si plusieurs scores)."""
+
+    if total <= 1:
+        return nom_base
+    return f"{nom_base}{_suffixe_alphabetique(index)}"
 
 
 def rendre_paroles(
@@ -2338,8 +2453,26 @@ def _contenu_non_vide(bloc: str) -> bool:
 
 # Motifs de structure LilyPond (analyse sur le texte « code » masqué).
 _RE_SCORE = re.compile(r"\\score\b")
+_RE_BOOK = re.compile(r"\\book(?:part)?\b")
+_RE_MARKUP = re.compile(r"\\markup(?:list)?\b")
 _RE_STAFF = re.compile(r"\\(?:new|context)\s+Staff\b")
 _RE_PIANOSTAFF = re.compile(r"\\(?:new|context)\s+(?:PianoStaff|GrandStaff)\b")
+
+
+@dataclass(frozen=True)
+class ScoreSpan:
+    """Position d'un ``\\score`` imprimable et de sa future définition.
+
+    ``debut`` pointe le ``\\`` de ``\\score``, ``ouvrante``/``fermante`` les
+    accolades de son corps, et ``insertion_variable`` le début de ligne où
+    définir la variable ``\\lyricmode`` (top-level, avant un ``\\book``).
+    """
+
+    debut: int
+    ouvrante: int
+    fermante: int
+    insertion_variable: int
+
 
 
 def _masquer_expression_scheme(
@@ -2499,6 +2632,162 @@ def _texte_code(texte: str, masque: list[bool]) -> str:
         caractere if masque[i] else "\x00"
         for i, caractere in enumerate(texte)
     )
+
+
+def _profondeur_accolades(code: str, position: int) -> int:
+    """Profondeur d'accolades ``{``/``}`` en code avant ``position``."""
+
+    profondeur = 0
+    for index in range(min(position, len(code))):
+        caractere = code[index]
+        if caractere == "{":
+            profondeur += 1
+        elif caractere == "}":
+            if profondeur > 0:
+                profondeur -= 1
+    return profondeur
+
+
+def _dans_markup(code: str, position: int) -> bool:
+    """Vrai si ``position`` tombe dans un bloc ``\\markup``/``\\markuplist``."""
+
+    n = len(code)
+    for correspondance in _RE_MARKUP.finditer(code):
+        if correspondance.start() >= position:
+            break
+        # Ne consommer après ``\markup`` que des espaces et des commandes
+        # simples : ``\markup \italic "Reprise"`` n'a pas de bloc ``{ ... }``
+        # et ne doit pas capter un ``{`` ultérieur (``\book { \score ... }``).
+        curseur = correspondance.end()
+        while curseur < n:
+            while curseur < n and code[curseur].isspace():
+                curseur += 1
+            commande = re.match(r"\\[A-Za-z][A-Za-z0-9-]*", code[curseur:])
+            if commande is None:
+                break
+            if curseur == position and commande.group(0) == "\\score":
+                return True
+            curseur += commande.end()
+        if curseur >= n or code[curseur] != "{":
+            continue
+        # Fermeture équilibrée du bloc ``\markup { ... }`` (les accolades
+        # masquées valent ``\x00``).
+        ouvrante = curseur
+        profondeur = 0
+        index = ouvrante
+        while index < n:
+            caractere = code[index]
+            if caractere == "{":
+                profondeur += 1
+            elif caractere == "}":
+                profondeur -= 1
+                if profondeur == 0:
+                    break
+            index += 1
+        if ouvrante < position < index:
+            return True
+    return False
+
+
+def _layout_et_midi_directs(
+    texte: str, masque: list[bool], ouvrante: int, fermante: int
+) -> tuple[bool, bool]:
+    """Détecte ``\\layout``/``\\midi`` directement dans le corps d'un score."""
+
+    has_layout = False
+    has_midi = False
+    code = _texte_code(texte, masque)
+    index = ouvrante + 1
+    while index < fermante:
+        caractere = code[index]
+        if caractere == "{":
+            fin = _apparier_accolades(texte, masque, index)
+            index = fin + 1 if fin >= 0 else index + 1
+            continue
+        if caractere == "<" and index + 1 < fermante and code[index + 1] == "<":
+            fin = _apparier_chevrons(texte, masque, index)
+            index = fin + 2 if fin >= 0 else index + 2
+            continue
+        if caractere == "\\":
+            commande = re.match(r"\\[A-Za-z][A-Za-z0-9-]*", code[index:])
+            if commande is not None:
+                nom = commande.group(0)
+                if nom == "\\layout":
+                    has_layout = True
+                elif nom == "\\midi":
+                    has_midi = True
+                index += commande.end()
+                continue
+        index += 1
+    return has_layout, has_midi
+
+
+def _racine_top_level(
+    texte: str, masque: list[bool], code: str, position: int
+) -> int | None:
+    """Début du bloc ``\\book``/``\\bookpart`` top-level englobant ``position``."""
+
+    candidat: int | None = None
+    for correspondance in _RE_BOOK.finditer(code):
+        if correspondance.start() >= position:
+            break
+        if _profondeur_accolades(code, correspondance.start()) != 0:
+            continue
+        ouvrante = code.find("{", correspondance.end())
+        if ouvrante < 0:
+            continue
+        fermante = _apparier_accolades(texte, masque, ouvrante)
+        if ouvrante < position < fermante:
+            candidat = correspondance.start()
+    return candidat
+
+
+def _debut_ligne_si_vide(texte: str, cible: int) -> int:
+    """Recule ``cible`` au début de sa ligne si tout l'espace est vide."""
+
+    debut = texte.rfind("\n", 0, cible) + 1
+    return debut if texte[debut:cible].strip() == "" else cible
+
+
+def _trouver_scores_imprimables(
+    texte: str, masque: list[bool], code: str
+) -> list[ScoreSpan]:
+    """``\\score`` réellement imprimables (hors MIDI seul et ``\\markup``)."""
+
+    scores: list[ScoreSpan] = []
+    for correspondance in _RE_SCORE.finditer(code):
+        position = correspondance.start()
+        if _dans_markup(code, position):
+            continue
+        ouvrante = code.find("{", correspondance.end())
+        if ouvrante < 0:
+            continue
+        fermante = _apparier_accolades(texte, masque, ouvrante)
+        if fermante < 0:
+            continue
+        has_layout, has_midi = _layout_et_midi_directs(
+            texte, masque, ouvrante, fermante
+        )
+        # Un \score { ... \midi {} } sans \layout n'invoque pas l'engraver
+        # d'extraction et ne peut pas recevoir de \new Lyrics imprimable.
+        if not (has_layout or not has_midi):
+            continue
+        if _profondeur_accolades(code, position) == 0:
+            insertion = _debut_ligne_si_vide(texte, position)
+        else:
+            racine = _racine_top_level(texte, masque, code, position)
+            insertion = _debut_ligne_si_vide(
+                texte, racine if racine is not None else position
+            )
+        scores.append(
+            ScoreSpan(
+                debut=position,
+                ouvrante=ouvrante,
+                fermante=fermante,
+                insertion_variable=insertion,
+            )
+        )
+    return scores
 
 
 def _apparier_accolades(texte: str, masque: list[bool], ouvrante: int) -> int:
@@ -2787,8 +3076,10 @@ def _inserer_paroles(
     return _inserer_avant_fermeture(texte, fermeture, contenu)
 
 
-def _injecter_new_lyrics(texte: str, nom_variable: str) -> str:
-    """Injecte ``\\new Lyrics { \\<nom> }`` dans le premier ``\\score``.
+def _injecter_new_lyrics_dans_score(
+    texte: str, score: ScoreSpan, nom_variable: str
+) -> str:
+    """Injecte ``\\new Lyrics { \\<nom> }`` dans le ``\\score`` indiqué.
 
     Idempotent : si ``\\<nom>`` est déjà référencé dans le corps du ``\\score``
     (hors commentaires et chaînes), le texte est renvoyé inchangé.
@@ -2800,16 +3091,7 @@ def _injecter_new_lyrics(texte: str, nom_variable: str) -> str:
 
     masque = _masque_code(texte)
     code = _texte_code(texte, masque)
-    score = _RE_SCORE.search(code)
-    if score is None:
-        return texte
-    ouvrante = code.find("{", score.end())
-    if ouvrante < 0:
-        return texte
-    fermante = _apparier_accolades(texte, masque, ouvrante)
-    if fermante < 0:
-        return texte
-    corps_debut, corps_fin = ouvrante + 1, fermante
+    corps_debut, corps_fin = score.ouvrante + 1, score.fermante
     reference = re.compile(r"\\" + re.escape(nom_variable) + r"\b")
     if reference.search(code, corps_debut, corps_fin):
         return texte
@@ -2857,20 +3139,197 @@ def _injecter_new_lyrics(texte: str, nom_variable: str) -> str:
     return texte
 
 
+def _injecter_new_lyrics(texte: str, nom_variable: str) -> str:
+    """Injecte ``\\new Lyrics { \\<nom> }`` dans le premier score imprimable."""
+
+    masque = _masque_code(texte)
+    code = _texte_code(texte, masque)
+    scores = _trouver_scores_imprimables(texte, masque, code)
+    if not scores:
+        return texte
+    return _injecter_new_lyrics_dans_score(texte, scores[0], nom_variable)
+
+
+def _absorber_entete(texte: str, debut: int) -> int:
+    """Recule ``debut`` au-dessus de l'en-tête commenté d'un bloc généré."""
+
+    prefixe = texte[:debut]
+    lignes = prefixe.splitlines(keepends=True)
+    if (
+        len(lignes) >= 2
+        and lignes[-1].strip() == ENTETE_GENERE[1]
+        and lignes[-2].strip() == ENTETE_GENERE[0]
+    ):
+        return debut - len(lignes[-1]) - len(lignes[-2])
+    return debut
+
+
+def _definitions_lyricmode(
+    texte: str, masque: list[bool]
+) -> list[tuple[int, int, str]]:
+    """Définitions ``nom = \\lyricmode { ... }`` : ``(début, fin, nom)``."""
+
+    motif = re.compile(
+        r"(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*\\lyricmode\b"
+    )
+    definitions: list[tuple[int, int, str]] = []
+    for correspondance in motif.finditer(texte):
+        if not masque[correspondance.start()]:
+            continue
+        debut_bloc, fin_bloc = _fin_definition(texte, correspondance.start())
+        if debut_bloc < 0:
+            continue
+        definitions.append(
+            (correspondance.start(), fin_bloc, correspondance.group(1))
+        )
+    return definitions
+
+
+def _renommer_variable(texte: str, ancien: str, nouveau: str) -> str:
+    """Renomme une définition ``\\lyricmode`` et toutes ses références."""
+
+    masque = _masque_code(texte)
+    code = _texte_code(texte, masque)
+    edits: list[tuple[int, int, str]] = []
+    for debut, _fin, nom in _definitions_lyricmode(texte, masque):
+        if nom != ancien:
+            continue
+        ligne = texte.rfind("\n", 0, debut) + 1
+        index = ligne
+        while index < len(texte) and texte[index] in " \t":
+            index += 1
+        edits.append((index, index + len(ancien), nouveau))
+    motif = re.compile(r"\\" + re.escape(ancien) + r"\b")
+    for correspondance in motif.finditer(code):
+        edits.append(
+            (correspondance.start(), correspondance.end(), "\\" + nouveau)
+        )
+    for debut, fin, remplacement in sorted(edits, reverse=True):
+        texte = texte[:debut] + remplacement + texte[fin:]
+    return texte
+
+
+def _generer_lilycore_multi(
+    texte: str,
+    blocs: Sequence[tuple[str, str]],
+    version: str,
+) -> str:
+    """Injecte une variable ``\\lyricmode`` par ``\\score`` imprimable.
+
+    Phase 1 : garantir que chaque score référence sa variable (réutilisation
+    d'une définition déjà exclusive à ce score, sinon ``\\new Lyrics``).
+    Phase 2 : remplacer ou insérer les définitions au top-level, puis appliquer
+    toutes les éditions par offset décroissant (idempotence octet par octet).
+    """
+
+    # 1) \\version en tête si absent (identique au chemin mono-score).
+    motif_version = re.compile(r"(?m)^[ \t]*\\version[^\n]*(?:\n|$)")
+    correspondance = motif_version.search(texte)
+    if correspondance is None:
+        texte = f'\\version "{version}"\n' + texte
+
+    masque = _masque_code(texte)
+    code = _texte_code(texte, masque)
+    scores = _trouver_scores_imprimables(texte, masque, code)
+    if len(scores) != len(blocs):
+        raise ValueError(
+            f"{len(blocs)} mouvement(s) extrait(s) mais {len(scores)} "
+            "\\score imprimable(s) trouvé(s) : génération multi-score impossible"
+        )
+
+    # Noms de variables déjà réservés par les mouvements extraits : ne jamais
+    # les réutiliser comme source de renommage (collision entre mouvements).
+    noms_blocs = {nom_bloc for nom_bloc, _ in blocs}
+
+    # Phase 1 (du dernier au premier score : les éditions tardives ne
+    # décalent jamais les positions antérieures encore stockées).
+    for index in range(len(blocs) - 1, -1, -1):
+        nom = blocs[index][0]
+        masque = _masque_code(texte)
+        code = _texte_code(texte, masque)
+        scores = _trouver_scores_imprimables(texte, masque, code)
+        score = scores[index]
+        reference = re.compile(r"\\" + re.escape(nom) + r"\b")
+        if reference.search(code, score.ouvrante + 1, score.fermante):
+            continue
+        definitions = _definitions_lyricmode(texte, masque)
+        autres = [
+            autre
+            for position, autre in enumerate(scores)
+            if position != index
+        ]
+        candidat: str | None = None
+        for _debut, _fin, nom_existant in definitions:
+            if nom_existant in noms_blocs:
+                continue
+            motif = re.compile(r"\\" + re.escape(nom_existant) + r"\b")
+            if not motif.search(code, score.ouvrante + 1, score.fermante):
+                continue
+            exclusif = not any(
+                motif.search(code, autre.ouvrante + 1, autre.fermante)
+                for autre in autres
+            )
+            if exclusif:
+                candidat = nom_existant
+                break
+        if candidat is not None:
+            texte = _renommer_variable(texte, candidat, nom)
+        else:
+            texte = _injecter_new_lyrics_dans_score(texte, score, nom)
+
+    # Phase 2 : re-scanner puis éditer par offset décroissant.
+    masque = _masque_code(texte)
+    code = _texte_code(texte, masque)
+    scores = _trouver_scores_imprimables(texte, masque, code)
+    if len(scores) != len(blocs):
+        raise ValueError(
+            f"{len(blocs)} mouvement(s) extrait(s) mais {len(scores)} "
+            "\\score imprimable(s) après injection : incohérence interne"
+        )
+    definitions = {
+        nom: (debut, fin)
+        for debut, fin, nom in _definitions_lyricmode(texte, masque)
+    }
+
+    remplacements: list[tuple[int, int, str]] = []
+    insertions: dict[int, list[tuple[int, str]]] = defaultdict(list)
+    for index, (nom, bloc) in enumerate(blocs):
+        contenu = bloc.rstrip("\n")
+        if nom in definitions:
+            debut, fin = definitions[nom]
+            remplacements.append((_absorber_entete(texte, debut), fin, contenu))
+        else:
+            insertions[scores[index].insertion_variable].append((index, contenu))
+
+    editions: list[tuple[int, int, str]] = list(remplacements)
+    for position, groupes in insertions.items():
+        contenu = (
+            "\n\n".join(bloc for _index, bloc in sorted(groupes))
+            + "\n\n"
+        )
+        editions.append((position, position, contenu))
+    for debut, fin, contenu in sorted(editions, reverse=True):
+        texte = texte[:debut] + contenu + texte[fin:]
+    return texte
+
+
 def generer_lilycore(
     source: str | Path,
     sortie: str | Path,
-    bloc_paroles: str,
+    bloc_paroles: str | Sequence[tuple[str, str]],
     version: str,
     nom_variable: str = NOM_PAR_DEFAUT,
     *,
     texte_source: str | None = None,
 ) -> Path:
-    """Crée ``<nom>-lilycore.ly`` : source (ou texte migré) + bloc injecté.
+    """Crée ``<nom>-lilycore.ly`` : source (ou texte migré) + bloc(s) injecté(s).
 
-    ``texte_source`` permet d'utiliser la copie migrée par ``convert-ly`` au
-    lieu de relire la source. La partition source n'est jamais écrasée : refus
-    explicite si ``sortie`` et ``source`` désignent le même fichier.
+    ``bloc_paroles`` accepte une chaîne (comportement mono-``\\score``
+    historique) ou une séquence ``(nom_variable, bloc)`` pour un fichier
+    multi-``\\score``. ``texte_source`` permet d'utiliser la copie migrée par
+    ``convert-ly`` au lieu de relire la source. La partition source n'est
+    jamais écrasée : refus explicite si ``sortie`` et ``source`` désignent le
+    même fichier.
     """
 
     source = Path(source)
@@ -2881,6 +3340,23 @@ def generer_lilycore(
         )
 
     texte = texte_source if texte_source is not None else _lire_texte_ly(source)
+
+    if isinstance(bloc_paroles, str):
+        blocs = None
+    else:
+        blocs = list(bloc_paroles)
+        if len(blocs) == 1:
+            nom_variable, bloc_paroles = blocs[0]
+            blocs = None
+        elif not blocs:
+            raise ValueError("aucun bloc de paroles fourni")
+
+    if blocs is not None:
+        texte = _generer_lilycore_multi(texte, blocs, version)
+        sortie.parent.mkdir(parents=True, exist_ok=True)
+        with sortie.open("w", encoding="utf-8", newline="\n") as flux:
+            flux.write(texte)
+        return sortie
 
     # 1) \\version en tête si absent.
     motif_version = re.compile(r"(?m)^[ \t]*\\version[^\n]*(?:\n|$)")
@@ -2946,14 +3422,12 @@ def generer_lilycore(
                 texte,
             )
     else:
-        # Aucun bloc existant : insérer avant le premier ``\score`` réel (hors
-        # commentaire ou chaîne), ou après le ``\version``.
-        score = _RE_SCORE.search(code)
-        if score is not None:
-            position = score.start()
-            debut_ligne = texte.rfind("\n", 0, position) + 1
-            if texte[debut_ligne:position].strip() == "":
-                position = debut_ligne
+        # Aucun bloc existant : insérer avant le premier ``\score`` imprimable
+        # (au top-level, donc avant un éventuel ``\book``), ou après le
+        # ``\version`` s'il n'y a aucun score imprimable.
+        imprimables = _trouver_scores_imprimables(texte, masque, code)
+        if imprimables:
+            position = imprimables[0].insertion_variable
         else:
             position = insertion_version
         texte = texte[:position] + bloc + "\n\n" + texte[position:]
@@ -3081,6 +3555,287 @@ def _notes_et_hauteurs_ornements(
     return notes_ornees, hauteurs
 
 
+def _construire_rapport_multi(
+    extraction: Extraction,
+    regles: Regles,
+    source: str | Path,
+    compilation: Compilation | None,
+    sortie: str | Path,
+    details: Sequence[tuple[str, Extraction, list[Evenement], Fraction]],
+    *,
+    agrements: bool,
+    ornements: bool,
+    inverser_armure: bool,
+) -> str:
+    """Rapport d'un fichier multi-``\\score`` (totaux + résumé par mouvement)."""
+
+    lignes: list[str] = []
+    lignes.append("=== Génération de paroles LilyPond ===")
+    lignes.append(f"Source            : {source}")
+    lignes.append(f"Sortie            : {sortie}")
+    lignes.append(f"Version LilyPond  : {extraction.version or 'inconnue'}")
+    migration = extraction.migration
+    if migration is not None:
+        vorigine = _tuple_version(migration.version_origine)
+        if vorigine is not None and vorigine >= VERSION_LILYPOND_MIN:
+            etat_migration = (
+                f"déjà {migration.version_origine} (aucune conversion)"
+            )
+        elif migration.convertie:
+            depart = migration.version_origine or migration.version_estimee
+            if migration.version_origine:
+                etat_migration = (
+                    f"convert-ly {migration.version_origine} → "
+                    f"{migration.version_cible}"
+                )
+            elif migration.version_estimee:
+                etat_migration = (
+                    "\\version absent (convert-ly depuis "
+                    f"{migration.version_estimee}) → {migration.version_cible}"
+                )
+            else:
+                etat_migration = f"convert-ly → {migration.version_cible}"
+        elif migration.version_estimee:
+            etat_migration = (
+                "\\version absent (estimée "
+                f"{migration.version_estimee}, aucune conversion)"
+            )
+        else:
+            etat_migration = "\\version absent (aucune conversion)"
+        inclusions = [
+            fichier
+            for fichier in migration.fichiers_convertis
+            if _cle_chemin(fichier) != _cle_chemin(source)
+        ]
+        if inclusions:
+            etat_migration += (
+                f", {len(inclusions)} inclusion(s) convertie(s)"
+            )
+        if migration.partielle:
+            etat_migration += " [PARTIELLE]"
+        lignes.append(f"Migration         : {etat_migration}")
+    lignes.append(
+        "Extraction        : "
+        + ("cache utilisée" if extraction.cache_utilise else "extraction fraîche")
+    )
+    lignes.append(
+        "Agréments         : "
+        + ("affichés (petit exposant bas)" if agrements else "masqués (\\grace skip)")
+    )
+    total_ornees = 0
+    hauteurs_par_mouvement: list[list[Note]] = []
+    for _nom, mouvement, _evs, _fin in details:
+        if ornements:
+            notes_ornees, hauteurs = _notes_et_hauteurs_ornements(
+                mouvement, regles
+            )
+            total_ornees += notes_ornees
+            hauteurs_par_mouvement.append(hauteurs)
+        else:
+            hauteurs_par_mouvement.append([])
+    if ornements:
+        if total_ornees:
+            lignes.append(
+                f"Ornements         : activés ({total_ornees} note(s) ornée(s))"
+            )
+        else:
+            lignes.append("Ornements         : activés (aucune note ornée)")
+    else:
+        lignes.append("Ornements         : désactivés")
+    lignes.append(
+        "Inversion armure  : "
+        + ("activée" if inverser_armure else "désactivée")
+    )
+    lignes.append(f"Mouvements (\\score): {len(details)}")
+    lignes.append(
+        f"Notes (têtes)     : {sum(len(m.notes) for _, m, _, _ in details)}"
+    )
+    lignes.append(
+        f"Attaques          : {sum(len(m.attaques) for _, m, _, _ in details)}"
+    )
+    lignes.append(
+        f"Barres |          : {sum(len(m.barres) for _, m, _, _ in details)}"
+    )
+    lignes.append(
+        "Événements paroles: "
+        f"{sum(len(evs) for _, _, evs, _ in details)}"
+    )
+    lignes.append("")
+    lignes.append("--- Mouvements ---")
+    for nom, mouvement, evs, fin in details:
+        lignes.append(
+            f"  {nom} : {len(mouvement.notes)} notes, "
+            f"{len(mouvement.attaques)} attaques, "
+            f"{len(mouvement.barres)} barres, "
+            f"{len(evs)} événements, fin {fin}"
+        )
+
+    # Hauteurs sans symbole sur l'ensemble des mouvements.
+    occurrences: dict[int, tuple[int, Note, int, list[Barre]]] = {}
+    for index, (_nom, mouvement, _evs, _fin) in enumerate(details):
+        for note in list(mouvement.notes) + hauteurs_par_mouvement[index]:
+            midi = _midi_effectif(note, inverser_armure)
+            if _resoudre_symbole(note, regles, inverser_armure)[0] is not None:
+                continue
+            if midi in occurrences:
+                nombre, premiere, mouvement_premier, barres_premier = (
+                    occurrences[midi]
+                )
+                if (index, note.moment) < (mouvement_premier, premiere.moment):
+                    premiere = note
+                    mouvement_premier = index
+                    barres_premier = mouvement.barres
+                occurrences[midi] = (
+                    nombre + 1,
+                    premiere,
+                    mouvement_premier,
+                    barres_premier,
+                )
+            else:
+                occurrences[midi] = (1, note, index, mouvement.barres)
+    lignes.append("")
+    lignes.append("--- Hauteurs sans symbole ---")
+    if not occurrences:
+        lignes.append("Aucune.")
+    else:
+        for midi, (nombre, premiere, index, barres) in sorted(occurrences.items()):
+            lignes.append(
+                f"  {_nom_francais(premiere)} (MIDI {midi}, "
+                f"{_nom_lilypond(premiere)}) : {nombre} occurrence(s), "
+                f"première à mouvement {index + 1}, "
+                f"{_localiser(premiere.moment, barres)}"
+            )
+
+    # Collisions de symboles.
+    lignes.append("")
+    lignes.append("--- Collisions de symboles ---")
+    if not regles.collisions:
+        lignes.append("Aucune.")
+    else:
+        for symbole, midis in regles.collisions:
+            lignes.append(f"  {symbole!r} utilisé par MIDI {midis}")
+
+    # Entrées jamais utilisées (union des sources résolues des mouvements).
+    utilisees: set[tuple[str | None, int]] = set()
+    for index, (_nom, mouvement, _evs, _fin) in enumerate(details):
+        for note in list(mouvement.notes) + hauteurs_par_mouvement[index]:
+            symbole, source_resolue = _resoudre_symbole(
+                note, regles, inverser_armure
+            )
+            if symbole is not None and source_resolue is not None:
+                utilisees.add(source_resolue)
+    inutilisees = [
+        f"{nom} (MIDI {midi})"
+        for midi, nom in regles.entrees
+        if (None, midi) not in utilisees
+    ]
+    inutilisees.extend(
+        f"Clef{clef.capitalize()} {nom} (MIDI {midi})"
+        for clef, midi, nom in regles.entrees_clef
+        if (clef, midi) not in utilisees
+    )
+    lignes.append("")
+    lignes.append("--- Entrées de regles.txt jamais utilisées ---")
+    if not inutilisees:
+        lignes.append("Aucune.")
+    else:
+        lignes.append(", ".join(inutilisees))
+
+    # Cas ambigus (unissons et notes d'agrément, mouvement par mouvement).
+    lignes.append("")
+    lignes.append("--- Cas ambigus ---")
+    unissons: list[tuple[int, Fraction, int, int, list[Barre]]] = []
+    total_graces = 0
+    for index, (_nom, mouvement, _evs, _fin) in enumerate(details):
+        for moment, midi, nombre in _unissons(mouvement):
+            unissons.append(
+                (index, moment, midi, nombre, mouvement.barres)
+            )
+        total_graces += sum(1 for n in mouvement.notes if n.grace < 0)
+    if not unissons and not total_graces and not regles.doublons_hauteurs:
+        lignes.append("Aucun.")
+    for index, moment, midi, nombre, barres in unissons:
+        lignes.append(
+            f"  mouvement {index + 1} : unisson simultané MIDI {midi} ×{nombre} "
+            f"à {_localiser(moment, barres)} : dédoublonné dans le groupe, "
+            "tenu jusqu'au relâchement de la plus longue main"
+        )
+    if total_graces:
+        etat = (
+            "affichées en exposant bas"
+            if agrements
+            else "masquées (\\grace skip)"
+        )
+        lignes.append(
+            f"  notes d'agrément : {total_graces} tête(s), {etat}"
+        )
+    for message in regles.doublons_hauteurs:
+        lignes.append(f"  doublon de hauteur : {message}")
+
+    # Avertissements LilyPond (tous les mouvements + compilation).
+    avertissements: list[str] = []
+    for _nom, mouvement, _evs, _fin in details:
+        avertissements.extend(mouvement.avertissements)
+    if compilation is not None:
+        avertissements.extend(_avertissements(compilation.sortie))
+    vus: list[str] = []
+    for message in avertissements:
+        if message not in vus:
+            vus.append(message)
+    lignes.append("")
+    lignes.append("--- Avertissements LilyPond ---")
+    if not vus:
+        lignes.append("Aucun.")
+    else:
+        for message in vus[:25]:
+            lignes.append(f"  {message}")
+        if len(vus) > 25:
+            lignes.append(f"  … {len(vus) - 25} autre(s)")
+
+    if migration is not None and (
+        migration.non_convertis or migration.avertissements
+    ):
+        lignes.append("")
+        lignes.append("--- Avertissements convert-ly ---")
+        if migration.non_convertis:
+            for sujet in migration.non_convertis:
+                lignes.append(f"  Not smart enough to convert {sujet}")
+        for message in migration.avertissements[:25]:
+            lignes.append(f"  {message}")
+        if len(migration.avertissements) > 25:
+            lignes.append(
+                f"  … {len(migration.avertissements) - 25} autre(s)"
+            )
+
+    if compilation is None:
+        lignes.append("")
+        lignes.append("Compilation       : désactivée (--no-compile)")
+    else:
+        lignes.append("")
+        etat = "SUCCÈS" if compilation.ok else "ÉCHEC"
+        lignes.append(f"Compilation       : {etat}")
+        if compilation.pdf is not None:
+            lignes.append(f"PDF               : {compilation.pdf}")
+        if compilation.barcheck:
+            lignes.append("  ERREUR : contrôle de mesure (barcheck) en échec")
+        if compilation.glyphe_manquant:
+            lignes.append("  ERREUR : glyphe/police manquant")
+        if not compilation.ok and not (
+            compilation.barcheck or compilation.glyphe_manquant
+        ):
+            lignes.append("  Voir la sortie LilyPond ci-dessus.")
+        if not compilation.ok and migration is not None:
+            if migration.non_convertis:
+                lignes.append(
+                    "  convert-ly n'a pas pu convertir : "
+                    + ", ".join(migration.non_convertis)
+                )
+            if migration.partielle:
+                lignes.append("  conversion convert-ly partielle")
+
+    return "\n".join(lignes)
+
+
 def construire_rapport(
     extraction: Extraction,
     regles: Regles,
@@ -3092,8 +3847,24 @@ def construire_rapport(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
+    details_scores: (
+        Sequence[tuple[str, Extraction, list[Evenement], Fraction]] | None
+    ) = None,
 ) -> str:
     """Rapport bavard, lisible en UTF-8 (Windows inclus)."""
+
+    if details_scores is not None and len(details_scores) > 1:
+        return _construire_rapport_multi(
+            extraction,
+            regles,
+            source,
+            compilation,
+            sortie,
+            details_scores,
+            agrements=agrements,
+            ornements=ornements,
+            inverser_armure=inverser_armure,
+        )
 
     barres = extraction.barres
     notes_ornees, hauteurs_ornements = (0, [])
@@ -3384,19 +4155,27 @@ def traiter_fichier(
     try:
         regles = charger_regles(regles_path)
         extraction = extraire_evenements(source, use_cache=use_cache)
-        evenements, fin_effective = construire_evenements(
-            extraction,
-            regles,
-            max_attaques=max_attaques,
-            agrements=agrements,
-            ornements=ornements,
-            inverser_armure=inverser_armure,
-        )
-        bloc = rendre_paroles(evenements, extraction, nom_variable)
+        mouvements = extraction.extractions_scores
+        details: list[tuple[str, Extraction, list[Evenement], Fraction]] = []
+        blocs: list[tuple[str, str]] = []
+        for index, mouvement in enumerate(mouvements):
+            nom = nom_variable_score(nom_variable, index, len(mouvements))
+            evenements_m, fin_m = construire_evenements(
+                mouvement,
+                regles,
+                max_attaques=max_attaques,
+                agrements=agrements,
+                ornements=ornements,
+                inverser_armure=inverser_armure,
+            )
+            details.append((nom, mouvement, evenements_m, fin_m))
+            blocs.append((nom, rendre_paroles(evenements_m, mouvement, nom)))
+        evenements = details[0][2]
+        fin_effective = details[0][3]
         generer_lilycore(
             source,
             sortie_path,
-            bloc,
+            blocs[0][1] if len(blocs) == 1 else blocs,
             extraction.version,
             nom_variable,
             texte_source=(
@@ -3417,6 +4196,7 @@ def traiter_fichier(
             agrements=agrements,
             ornements=ornements,
             inverser_armure=inverser_armure,
+            details_scores=details if len(details) > 1 else None,
         )
         code = 1 if compilation is not None and not compilation.ok else 0
         return ResultatExecution(

@@ -11,7 +11,8 @@
 %% active est ajoutee en fin de ligne NOTE.
 %%
 %% Format TSV (UTF-8, tabulations) :
-%%   VERSION <version lilypond>
+%%   VERSION <version lilypond>              (1er score seulement)
+%%   SCORE   <index>                         (1, 2, 3... a chaque \score)
 %%   END     <main_num>/<main_den>:<grace_num>/<grace_den>
 %%   BAR     <mom> <barNum> <measureLength> <tsigNum>/<tsigDen>
 %%   NOTE    <mom> <barNum> <measurePos> <voiceId> <staffId>
@@ -29,6 +30,8 @@
 
 #(define extract-state #f)
 #(define extract-voice-serial 0)
+%% Compteur de \score : chaque Score finalise ajoute son bloc au meme TSV.
+#(define extract-score-index 0)
 
 #(define (extract-rational->string r)
    (format #f "~a/~a" (numerator r) (denominator r)))
@@ -128,6 +131,10 @@
      (if (string? glyph) glyph "")))
 
 #(define (extract-reset-state!)
+   ;; Chaque \score repart d'un etat vierge : notes, barres et placements des
+   ;; voix ne doivent jamais fuir d'un mouvement au suivant.
+   (set! extract-score-index (+ extract-score-index 1))
+   (set! extract-voice-serial 0)
    ;; vecteur : 0 notes, 1 barres, 2 tete-de-note liees (droite),
    ;;           3 dernier numero de mesure, 4 dernier moment, 5 ties,
    ;;           6 mesure en cours (measurePosition a avance dans un temps mesure).
@@ -156,9 +163,14 @@
 
 #(define (extract-write! end-moment)
    (let* ((path (extract-output-path))
-          (port (open-output-file path)))
+          ;; Le 1er score cree le TSV, les suivants l'ouvrent en ajout : tous
+          ;; les mouvements d'un fichier multi-\score restent disponibles.
+          (premier (= extract-score-index 1))
+          (port (open-file path (if premier "w" "a"))))
      (set-port-encoding! port "UTF-8")
-     (format port "VERSION\t~a~%" (lilypond-version))
+     (when premier
+       (format port "VERSION\t~a~%" (lilypond-version)))
+     (format port "SCORE\t~a~%" extract-score-index)
      (format port "END\t~a~%" (extract-moment-full end-moment))
      (for-each
       (lambda (b)
@@ -187,7 +199,8 @@
       (reverse (extract-notes)))
      (close-port port)
      (format (current-error-port)
-             "extract: ~a notes, ~a barres -> ~a~%"
+             "extract: score ~a : ~a notes, ~a barres -> ~a~%"
+             extract-score-index
              (length (extract-notes)) (length (extract-bars)) path)))
 
 #(define (extract-score-engraver context)

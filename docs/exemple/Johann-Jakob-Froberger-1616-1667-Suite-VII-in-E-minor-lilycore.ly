@@ -1,4 +1,4 @@
-\version "2.16.1"
+\version "2.26.0"
 \include "italiano.ly"
 #(set-global-staff-size 16)
 
@@ -20,7 +20,7 @@
   maintainerWeb = "http://www.alexandre-beneteau.fr.st/"
 
  footer = "Mutopia-2013/02/21-353"
- tagline = \markup { \override #'(box-padding . 1.0) \override #'(baseline-skip . 2.7) \box \center-column { \small \line { Sheet music from \with-url #"http://www.MutopiaProject.org" \line { \concat { \teeny www. \normalsize MutopiaProject \teeny .org } \hspace #0.5 } â€¢ \hspace #0.5 \italic Free to download, with the \italic freedom to distribute, modify and perform. } \line { \small \line { Typeset using \with-url #"http://www.LilyPond.org" \line { \concat { \teeny www. \normalsize LilyPond \teeny .org }} by \concat { \maintainer . } \hspace #0.5 Reference: \footer } } \line { \teeny \line { This sheet music has been placed in the public domain by the typesetter, for details \concat { see: \hspace #0.3 \with-url #"http://creativecommons.org/licenses/publicdomain" http://creativecommons.org/licenses/publicdomain } } } } }
+ tagline = \markup { \override #'(box-padding . 1.0) \override #'(baseline-skip . 2.7) \box \center-column { \small \line { Sheet music from \with-url "http://www.MutopiaProject.org" \line { \concat { \teeny www. \normalsize MutopiaProject \teeny .org } \hspace #0.5 } â€¢ \hspace #0.5 \italic Free to download, with the \italic freedom to distribute, modify and perform. } \line { \small \line { Typeset using \with-url "http://www.LilyPond.org" \line { \concat { \teeny www. \normalsize LilyPond \teeny .org }} by \concat { \maintainer . } \hspace #0.5 Reference: \footer } } \line { \teeny \line { This sheet music has been placed in the public domain by the typesetter, for details \concat { see: \hspace #0.3 \with-url "http://creativecommons.org/licenses/publicdomain" http://creativecommons.org/licenses/publicdomain } } } } }
 }
 
 % General macros
@@ -54,7 +54,7 @@ sop =  \relative do'' {
   mi re8 la' lad8. lad16
   si2 r8 fad'[ dod8. mi16]
   re8 re[ sol,8. la16] si4 la
-  sol2 sol4. \bar ":|:"
+  sol2 sol4. \bar ":..:"
   % Second part
   \barNumberCheck #16
   si8
@@ -77,7 +77,7 @@ sop =  \relative do'' {
   do4 r16 la'8 si32 do red,8 si' ~ si32 si dod re? mi8
   s sol, la16[ si32 la] sol8 ~ sol sol fad4
   mi2 mi4.\fermata s8
-  \bar ":|"
+  \bar ":|."
 }
 
 alt =  \relative do' {
@@ -206,41 +206,44 @@ mg =  { \simultaneous { \bas \ten } }
 
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
-parolesAuto = \lyricmode {
-  "(aoztr)"16*5 "r"16 "n"16 "s"16 "t"2 "z"4 "f"4 |
-  "(i⥣n)"4. "n"8 "(.tn)"2. "r"8 "n"8 |
-  "(⥔.hs)"4. "s"8 "(u⥣ds)"2. "t"4 |
-  "(o.dt)"4 "d"4 "z"4 "⥔"4 "i"4 ","4 |
-  "u"4 "⥙"4 "c"4 "⥙"4 "(jt)"4 "c"4 |
-  "(oz)"4 "b"4 "h"4 "z"4 "s"4 "o"4 |
-  "(uc)"4 "t"4 "(ar)"4 "t"4 "(o⥙)"4 "⥥"4 |
-  "(i⥣bctg)"1. |
-  "i"4 "⥥"4 "(btg⥥)"2. "⥥"4 |
-  "(ov)"4 "⥥"4 "(é⇁r)"2. "r"4 |
-  "(ud⥥)"4 "o"4 "(⥣⇁7)"2. "7"4 |
-  "(jt)"4 "⥣"4 "b"4 "⥙"8 "z"8 "c"4 "⥙"4 |
-  "(oƒ)"4 "h"4 "s"4 "ƒ"4 "⥙"2 |
-  "(a⥙s)"4 "n"8 "r"8 "(o⥙t)"2. "ƒ"4 |
-  "(⥔⥙)"4 "o"4 "(éh⥙s)"2. "s"4 |
-  "(uud⥙s)"2 "(od⥙t)"2 "z"4 "n"4 |
-  "(whtn)"2 "(⥔hts)"2. "(h⥙s)"4 |
-  "(izt)"4 "’"4 "(,hz⥙)"2. ","4 |
-  "(jbc⥙)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
-  "(⥔⥎)"4 "z"4 "(é⥎c)"2. "c"4 |
-  "(i.bc)"8 "h"4. "(⥣éh)"2. "’"4 |
-  "(o?bh)"2 "a"2 "w"4 "n"4 |
-  "(wohtn)"2 "(⥔hts)"2. "(h⥙s)"4 |
-  "(izt)"4 "’"4 "(,hz⥙)"2. ","4 |
-  "(jbc⥙)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
-  "(⥔⥎)"4 "z"4 "(é⥎c)"2. "c"4 |
-  "(i.bc)"8 "h"4. "(⥣éh)"2. "’"4 |
-  "(o?bh)"2 "a"1 |
+parolesAutoA = \lyricmode {
+  "z"8 |
+  "(obhz)"2 "a"8 "t"8 "h"8. "c"16 |
+  "(oz)"8 "h"8 "b"8. "↹"16 "(i’c)"8 "b"8 "⥔"8. "é"16 |
+  "."8 "b"8 "h"8 "é"16 "o"16 "(i⥔)"8 "c"16 "↹"16 "(bd)"8 "a"16 "e"16 |
+  "(wo)"8 "h"16 "b"16 "(eb⇁)"8 "é"16 "⥔"16 "(a.b)"16 "b"16 "⇁"16 "d"16 "(.h)"8 "(éc)"8 |
+  "(bz)"16 "i"16 "a"16 "u"16 "o"8 "(⥔⥎)"8 "(.t)"8 "h"8 "b"8. "↹"16 |
+  "(⥔d)"8 "↹"8 "(c⥎)"8 "⥔"8 "(bz)"8 "c"8 "(↹h)"8. "b"32 "↹"32 |
+  "(dc)"8 "i"8 "(o⇁z)"8. "(⥔⥎)"16 "(.bt)"8 "r"8 "t"8. "g"16 |
+  "(⥔n)"8 "(br)"16 "n"16 "g"8 "4"16 "g"16 "(ibn)"8 "t"8 "c"8. "z"16 |
+  "(u⥎n)"8 "d"8 "⥎"8 "s"8 "(ozt)"8 "."8 "i"8. "j"16 |
+  "(,c)"8 "o"8 "(⥔⥎)"8 "o"16. ","32 "(oz)"8 "h"8 "b"8. "↹"16 |
+  "(o4↹c)"8 "⥔"8 "(ub)"8 "ƒ"32 "⥎"32 "t"16 "(j6)"8 "g"8 "é"16 "c"16 "⥎"16 "b"16 |
+  "↹"8 "(c⥎)"8 "(cz)"8 "h"8 "(dc)"8 "u"8 "u"8. "o"16 |
+  "(edh)"16 "o"16 "⥔"16 "."16 "(é↹)"8 "."8 "(u⥔d)"8 "⥎"8 "(j↹h⥤)"8. "⥤"16 |
+  "(idt)"8 "c"8 "d"8. "h"16 "(⥢↹c)"8 "⥙"8 "g"8. "r"16 |
+  "(ibcn)"8 "n"8 "(dz)"8. "⥎"16 "(ut)"16 "c"16 "z"8 "(iz⥎)"8. "c"16 |
+  "(.z)"8 "o"8 "u"8 "."8 "(bdz)"4. "t"8 |
+  "(.dzt)"8 "o"8. "t"16 "⥎"16 "z"16 "(u⥎)"8 "d"8 "n"8 "⥎"8 |
+  "(id⥎)"8 "t"16 "s"16 "(bdƒ)"8. "ƒ"16 "(j⥎)"8 "é"8 "h"8 "z"8 |
+  "(uc)"8 "d"8 "⥔"8. "é"16 "(ob)"16 "c"16 "h"16 "↹"16 "6"16 "↹"16 "d"8 |
+  "e"8. "(d6)"16 "(édh)"8 "↹"16 "."16 "(i⥔d)"8. "u"16 "(.b)"8. "o"16 |
+  "(ah)"16 "(.b)"16 "(⥔é)"16. "(o.)"32 "(é⇁)"16 "a"16 "i"16. "e"32 "(ué⇁c)"8 "d"16 "⇁"16 "(obz)"8 "⇁"16 "d"16 |
+  "(ud⥎)"8 "u"8 "é"16 "t"16 "⥎"16 "t"16 "(ud⥎s)"8. "(⥎s)"16 "(odzt)"8 "."16 "v"16 |
+  "(.é⥎g)"8. "g"16 "(⥣n)"8 "(or)"8 "(u⥎⥥)"16 "é"16 "b"16 "à"16 "d"16 "⥎"16 "t"16 "s"16 |
+  "(.⥤)"16 "d"16 "h"16 "6"16 "z"16 "⥤"16 "r"16 "r"16 "(é⥎gr)"16 "z"16 "6"16 "h"16 "6"16 "⥎"16 "n"16 "d"16 |
+  "(eh)"16 "ƒ"16 "⥎"16 "t"16 "(⥎s)"8 "h"8 "(wt)"8 "h"8 "d"8 "h"16 "b"16 |
+  "(e⇁)"8 "h"8 "⥎"16 "e"16 "o"16. "3"32 "(a⇁h⥎)"8 "i"8 "a"16 "b"16 "ƒ"16 "d"16 |
+  "(ué↹⥎)"32*5 "⥎"32 "t"32 "s"32 "n"16 "d"8 "s"16 "(wdt)"32*5 "b"32 "⇁"32 "d"32 "h"8 "b"16 "d"16 |
+  "(eo⇁)"8 "é"8 "(aoé)"16 "⥎"8 "t"32 "s"32 "(i⥔é’)"8 "t"8 "."32 "t"32 "g"32 "n"32 "r"8 |
+  "e"8 "(hz)"8 "⥎"16 "t"32 "⥎"32 "z"16 "h"16 "i"8 "(hz)"8 "(bhc)"8. "’"16 |
+  "(oh)"8 "a"8 "i"8. "o"16 "(?bh)"4. \skip 8 |
 }
 
 \score {
   \new PianoStaff <<
     \context Staff = "md" { \md }
-    \new Lyrics { \parolesAuto }
+    \new Lyrics { \parolesAutoA }
     \context Staff = "mg" { \clef bass \mg }
   >>
   \header { piece = "Allemande" }
@@ -267,7 +270,7 @@ sop =  \relative do' {
   fad4 ~ fad8 re16 sol mi8 fad16 sol la8 ~ la32_([ sol fad mi])
   r8 si'8 re do16 si do4 si
   si4. la8 la si16 la sol8. fad32 sol fad2 si
-  \bar ":|:"
+  \bar ":..:"
   % Second part
   fad8 sol16 mi red4 mi8 fad16 re dod8 re16 mi
   red4 mi8 fa?16 re do2
@@ -279,7 +282,7 @@ sop =  \relative do' {
   <fad, la re>4 r8 re''16 la si2 % FIXME : chord accros the two staves (fad la on left and re on right)
   si4. la8 fad sol16 mi mi8. red16
   <sold, si mi>4 ~ <sold si mi>8. <la red>16 <si mi>2\fermata
-  \bar ":|"
+  \bar ":|."
 }
 
 alt =  \relative do' {
@@ -355,9 +358,32 @@ mg =  {
   \simultaneous { \bas \ten }
 }
 
+% Généré automatiquement par lilypond/generer_paroles.py.
+% Ne pas éditer à la main : modifier regles.txt puis relancer le script.
+parolesAutoB = \lyricmode {
+  \skip 8 "h"8 "z"8 "c"16 "h"16 "t"8 "b"8 "(àh)"8 "(b⥎)"16 "é"16 |
+  "(bz)"8 "o"16 "h"16 "(hc)"8. "’"16 "(hz)"8 "o"8 "(.bd)"8 "⥔"16 "(o⇁h)"16 |
+  "(⥔⇁d)"8 "u"16 "(.b)"16 "(ob⇁)"8 "(⥔é)"16 "d"16 "(.éb)"8 "."16 "i"16 "(a.é)"8 "e"16 "(u⥔)"16 |
+  "(o.b)"8 "u"16 "."16 "é"8 "."16 "(⥔d)"16 "(od)"8 "h"8 "(↹z)"8 "c"16 "h"16 |
+  "(udc)"8. "é"16 "b"8 "(id)"16 "z"16 "(ah)"8 "c"16 "z"16 "(é⥎)"32*5 "z"32 "c"32 "h"32 |
+  "(id)"8 "t"8 "(?bn)"8 "s"16 "t"16 "(eés)"8 "h"8 "(izt)"8. "’"16 |
+  "(aht)"8 "o"8 "."8 "(⥔⥎)"16 "o"16 "(i⥔’⥎)"8 "t"16 "⥎"16 "(.hz)"8 "é"16 "c"32 "z"32 |
+  "(b’c)"8 "i"8 "⥔"8. "b"16 "(’ct)"2 |
+  "c"8 "z"16 "h"16 "(b’)"8 "à"16 "é"16 "(?h)"8 "c"16 "d"16 "(é↹)"8 "d"16 "(.h)"16 |
+  "(i⥔’)"8 "a"16 "e"16 "(wbh)"8 "6"16 "d"16 "(eb⇁)"16 "o"16 "⥔"16 "."16 "é"8. "o"16 |
+  "(⥔é⇁)"8 "u"16 "(.b)"16 "(.é)"8. "⥔"16 "(.b)"8 "o"8 "u"8 "."16 "b"16 |
+  "(.é↹)"4 "⥔"8 "⥎"16 "’"16 "(.h)"8. "o"16 "(éc)"8. "(,⥔)"16 |
+  "b"8 "t"16 "c"16 "(oz)"8 "h"16 "b"16 "(eé↹)"8 "⥎"16 "h"16 "(uc)"8 "d"16 "é"16 |
+  "(ob)"8 "u"8 "."8 "z"16 "b"16 "(e.é↹)"8. "(⥔d)"16 "(o.d)"8 "h"16 "↹"16 |
+  "(u⥔éd)"8 "i"8 "u"8 "n"16 "⥎"16 "(out)"4 "(wo)"8 "h"16 "b"16 |
+  "(eo⇁t)"4. "⥎"16 "(é↹)"16 "(,ébc)"8 "z"16 "(o.h)"16 "(i⥔éh)"8. "’"16 |
+  "(o?bh)"8 "a"8 "i"8 "o"16 "(⥔é’)"16 "(?bh)"2 |
+}
+
 \score {
   \context PianoStaff <<
     \context Staff = "md" { \md }
+    \new Lyrics { \parolesAutoB }
     \context Staff = "mg" { \clef bass \mg }
   >>
   \header { piece = "Gigue" }
@@ -383,7 +409,7 @@ sop =  \relative do'' {
   la4. la8 si[ dod] re2 ~ re8 dod
   dod2 ~ dod16 dod si lad? si4 si4. lad8
   si2. si2
-  \bar ":|:"
+  \bar ":..:"
   % Second part
   r8 fad8
   fad4. fad8 sol4 la <sold si> <la do>
@@ -392,7 +418,7 @@ sop =  \relative do'' {
   si4. red8 mi2 do4. do8
   si2 sol fad
   mi2. mi2\fermata s4
-  \bar ":|"
+  \bar ":|."
 }
 
 alt =  \relative do' {
@@ -466,9 +492,28 @@ md =  {
   \simultaneous { \alt \sop } }
 mg =  { \simultaneous { \bas \ten } }
 
+% Généré automatiquement par lilypond/generer_paroles.py.
+% Ne pas éditer à la main : modifier regles.txt puis relancer le script.
+parolesAutoC = \lyricmode {
+  \skip 8 "z"8 |
+  "(obhz)"4 "a"8 "⥎"8 "z"8 "c"8 "(ah)"4 "(i⥔’t)"4. "t"8 |
+  "(ohzt)"4 "a"2 "(zr)"4 "(u⥎r)"4. "f"8 |
+  "(wr)"4 "t"4 "o"8 "n"8 "(eh)"4 "(és)"4. "(zt)"8 |
+  "(uc⥎)"4 "é"8 "⥎"8 "(jt)"8 "g"8 "(ibcn)"4 "(oz)"4 "h"8 "g"8 |
+  "(⥔g)"16 "h"16 "d"16 "↹"16 "(dc)"16*5 "g"16 "t"16 "⥤"16 "t"4 "(⥔↹ht)"4. "⥤"8 |
+  "(bt)"4 "i"4 "⥔"4 "(b’ct)"2 \skip 8 "c"8 |
+  "(bc)"4 "i"8 "c"8 "(obz)"8 "u"8 "(a⇁h⥎)"8 "c"8 "(idƒt)"4 "(eh⥎s)"8 "i"16 "a"16 |
+  "(ud⥎s)"4 "u"8 "s"8 "t"8 "⥎"8 "(ozt)"4 "(iuz⥎)"4. "c"8 |
+  "(az)"4 "o"8 "s"8 "z"8 "t"8 "(uc)"8 "t"8 "(aht)"4 "o"8 "⥎"8 |
+  "(i⥔’t)"4. "(tf)"8 "(wor)"4. "t"8 "(ets)"4 "(⥔⥎)"8 "s"8 |
+  "(i⥔’⥎t)"4. "’"8 "(.hz)"4. "é"8 "(bhc)"4. "’"8 |
+  "(oh)"4 "a"4 "i"4 "(o?bh)"2 \skip 4 |
+}
+
 \score {
   \new PianoStaff <<
     \context Staff = "md" { \md }
+    \new Lyrics { \parolesAutoC }
     \context Staff = "mg" { \clef bass \mg }
   >>
   \header { piece = "Courante" }
@@ -496,7 +541,7 @@ sop =  \relative do'' {
   si1 s2
   fad2 mi'2. fad4
   <fad, si red>1.
-  \bar ":|:"
+  \bar ":..:"
   % Second part
   r4 fad' fad2. fad4
   sol fad mi2. mi4
@@ -519,7 +564,7 @@ sop =  \relative do'' {
   <fad la>2  sol1~ | sol4 sol fad2. fad4
   fad8_( mi4.) mi2. red4
   <sold, si mi>1.\fermata
-  \bar ":|"
+  \bar ":|."
 }
 
 alt =  \relative do'' {
@@ -628,9 +673,43 @@ bas =  \relative do {
 md =  { \simultaneous { \alt \sop } }
 mg =  { \simultaneous { \bas \ten } }
 
+% Généré automatiquement par lilypond/generer_paroles.py.
+% Ne pas éditer à la main : modifier regles.txt puis relancer le script.
+parolesAutoD = \lyricmode {
+  "(aoztr)"16*5 "r"16 "n"16 "s"16 "t"2 "z"4 "g"4 |
+  "(i⥔n)"4. "n"8 "(.tn)"2. "r"8 "n"8 |
+  "(e.hs)"4. "s"8 "(u⥔ds)"2. "t"4 |
+  "(o.dt)"4 "d"4 "z"4 "e"4 "i"4 "j"4 |
+  "u"4 "⥎"4 "c"4 "⥎"4 "(,t)"4 "c"4 |
+  "(oz)"4 "b"4 "h"4 "z"4 "s"4 "o"4 |
+  "(uc)"4 "t"4 "(ar)"4 "t"4 "(o⥎)"4 "⥙"4 |
+  "(i⥔bctf)"1. |
+  "i"4 "⥙"4 "(btf⥙)"2. "⥙"4 |
+  "(ov)"4 "⥙"4 "(é↹r)"2. "r"4 |
+  "(ud⥙)"4 "o"4 "(⥔↹⥤)"2. "⥤"4 |
+  "(,t)"4 "⥔"4 "b"4 "⥎"8 "z"8 "c"4 "⥎"4 |
+  "(oƒ)"4 "h"4 "s"4 "ƒ"4 "⥎"2 |
+  "(a⥎s)"4 "n"8 "r"8 "(o⥎t)"2. "ƒ"4 |
+  "(e⥎)"4 "o"4 "(éh⥎s)"2. "s"4 |
+  "(uud⥎s)"2 "(od⥎t)"2 "z"4 "n"4 |
+  "(whtn)"2 "(ehts)"2. "(h⥎s)"4 |
+  "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
+  "(,bc⥎)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
+  "(e⇁)"4 "z"4 "(é⇁c)"2. "c"4 |
+  "(i.bc)"8 "h"4. "(⥔éh)"2. "’"4 |
+  "(o?bh)"2 "a"2 "w"4 "n"4 |
+  "(wohtn)"2 "(ehts)"2. "(h⥎s)"4 |
+  "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
+  "(,bc⥎)"2 "(obhz)"2 "a"8 "u"8 "a"8 "i"8 |
+  "(e⇁)"4 "z"4 "(é⇁c)"2. "c"4 |
+  "(i.bc)"8 "h"4. "(⥔éh)"2. "’"4 |
+  "(o?bh)"2 "a"1 |
+}
+
 \score {
   \new PianoStaff <<
   \context Staff = "md" { \md }
+  \new Lyrics { \parolesAutoD }
   \context Staff = "mg" { \clef bass \mg }
   >>
   \header { piece = "Sarabande" }

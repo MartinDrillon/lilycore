@@ -52,11 +52,13 @@ ornement.prall = +1 | 0 +1 0
 # le repli ?{note} dans le rapport « Hauteurs sans symbole ».
 # ---------------------------------------------------------------------------
 
-la1   = ⥢
-la#1  = 1
-si1   = ↼
+#la1   = ⥢
+#la#1  = 1
+#si1   = ↼
 
-do2   = e
+#   ⥢ ↼ e ⥔ ⥣   ⥥ ⥙ ⥎ ⇁ ⥤
+
+do2   = ↼
 do#2  = 2
 ré2   = i
 ré#2  = ê
@@ -65,8 +67,8 @@ fa2   = u
 fa#2  = 3
 sol2  = o
 sol#2 = w
-la2   = ⥔
-la#2  = 4
+la2   = e
+la#2  = ⥢
 si2   = i
 
 do3   = a
@@ -74,15 +76,15 @@ do#3  = j
 ré3   = u
 ré#3  = ,
 mi3   = o
-fa3   = ⥣
-fa#3  = 5
+fa3   = ⥔
+fa#3  = ⥣
 sol3  = .
 sol#3 = ?
 la3   = é
-la#3  = ⥤
+la#3  = 4
 si3   = b
 
-ClefSol do4   = ⥎
+ClefSol do4   = ⇁
 ClefFa do4    = à
 do#4  = ↹
 ré4   = d
@@ -92,8 +94,8 @@ fa4   = c
 fa#4  = 6
 sol4  = z
 sol#4 = ƒ
-la4   = ⥙
-la#4  = ⇁
+la4   = ⥎
+la#4  = ⥤
 si4   = t
 
 do5   = s
@@ -101,8 +103,8 @@ do#5  = g
 ré5   = n
 ré#5  = f
 mi5   = r
-fa5   = ⥥
-fa#5  = 8
+fa5   = ⥙
+fa#5  = ⥥
 sol5  = v
 sol#5 = k
 la5   = l

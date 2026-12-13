@@ -243,29 +243,29 @@ PartPOneVoiceSeven = {
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAuto = \lyricmode {
-  "(aj.)"2 "s"2 "(ou.7)"2 "(ajzs)"4 "(4un)"4 |
-  "6"8 "(zs)"8 "(ao⥙s)"4 \markup \concat { "(" "u" "." \lower #0.4 \fontsize #-3 "5.5" ")" }8 "z"8 "(.zt)"4 "(éd⥙)"4 "6"4 "(ou.dz7)"4. "c"16 "h"16 |
-  "(.bd)"4 "’"4 "(5é)"4 \markup \concat { "’" \lower #0.4 \fontsize #-3 "d’d" }4 "(.⥤)"8 "h"8 "(é⥎6)"4 "(bzn)"8 "."8 "."4 |
-  "(é⥙f)"4 "(5n)"4 "(.⥤z)"4 "r"8 "o"8 "(é⇁)"8 "n"8 "(dcn)"4 "(⥔oéh)"4 "f"8 \markup \concat { "⥙" \lower #0.4 \fontsize #-3 "z⥙z" }8 |
-  "(ué6n)"8 "⥙"8 "(dt)"8 "(uc)"8 "(j⥎z)"4 "(⥣c⥙)"8 "⥎"8 "(dt)"8 "j"8 "(j.’zs)"4 "(⥣éc)"8 "t"8 "(bdt)"4 |
-  "(⥎c)"4 "⥙"8 "’"8 "(idt)"4 "(bz)"8 "a"8 "(uz)"4 "(é6)"8 "n"8 "(⥤z)"8 "r"16 "⥥"16 "(a⥎⥙g)"4 |
-  "(un)"8 "z"8 "(bz)"4 "(uén)"4 "(d6)"8 "s"8 "(ou.dz7)"1 |
-  "(jb’)"4 \markup \concat { "⥙" \lower #0.4 \fontsize #-3 "z⥙z" }4 "."8 "’"8 \markup \concat { "(" "c" "t" \lower #0.4 \fontsize #-3 "⥙t⥙" ")" }4 "(jzt)"4 \markup \concat { "b" \lower #0.4 \fontsize #-3 "ébé" }4 "(ubc)"4 \markup \concat { "n" \lower #0.4 \fontsize #-3 "sns" }4 |
-  "(in)"4 \markup \concat { "d" \lower #0.4 \fontsize #-3 "⥎d⥎" }4 "(3ud)"4 \markup \concat { "n" \lower #0.4 \fontsize #-3 "sns" }4 "(out)"8 "o"8 "(⥔⥣⥎⥙)"8 "o"8 "(iu)"8 "z"8 \markup \concat { "(" "b" "z" \lower #0.4 \fontsize #-3 "6z6" ")" }8 "(ah)"8 |
-  \markup \concat { "(" "u" "é" "z" \lower #0.4 \fontsize #-3 "6z6" ")" }4 "⥥"8 \markup \concat { "u" \lower #0.4 \fontsize #-3 "aua" }16 "i"16 "(⥔ac)"4 "r"4 "(bn)"8 "c"8 \markup \concat { "c" \lower #0.4 \fontsize #-3 "hch" }4 "d"4 \markup \concat { "(" "é" "n" \lower #0.4 \fontsize #-3 "sns" ")" }4 |
-  "(.t)"4 \markup \concat { "d" \lower #0.4 \fontsize #-3 "⥎d⥎" }4 "b"4 \markup \concat { "(" "⥣" "t" \lower #0.4 \fontsize #-3 "⥙t⥙" ")" }4 "(jzv)"4 "é"4 "(.s)"4 \markup \concat { "(" "u" "v" \lower #0.4 \fontsize #-3 "⥥v⥥" ")" }4 |
-  "(a⥎g)"4 "(tn)"4 \markup \concat { "(" "t" \lower #0.4 \fontsize #-3 "⥙t⥙" "s" ")" }4 "(bzg)"4 "(u6n)"8 "⥎"8 "(.bz)"4 "(u5é⥙)"4 "(o.t)"4 |
-  "(u5és)"8. "n"16 "(.bt)"4 "(5⥎⥙)"8. "d"16 "(.bz)"4 "(u5é⥎⥙)"8. "d"16 \markup \concat { "(" "." "⥎" \lower #0.4 \fontsize #-3 "b⥎b" "z" "t" ")" }4 "(u5⥙s)"8. "n"16 "(.zt)"4 |
-  "(écn)"8. "r"16 "(⥔hf)"4 "(uéd6⥙n)"1. |
-  "t"4 "(’z)"4 "s"4 "(c⥙)"4 "n"4 "(zt)"8 "(⥙s)"8 "t"8 "(c⥙)"8 "(’z)"8 "d"8 |
-  "(’s)"8 "d"8 "(⥎g)"8 "s"8 "(csn)"8 "7"16 "⥙"16 "(z7)"4 "(hzs)"8 "⥎"8 "c"8 "t"16 "⥙"16 "(⥎z)"8 "c"8 \markup \concat { "(" "c" \lower #0.4 \fontsize #-3 "hch" "z" "s" ")" }4 |
-  "(⥣c⥙)"4 \markup \concat { "r" \lower #0.4 \fontsize #-3 "nrn" }8 "h"8 "(.dt)"8 "h"16 "c"16 \markup \concat { "(" "z" "⥥" \lower #0.4 \fontsize #-3 "r⥥r" ")" }4 "(éc)"8 "n"8 \markup \concat { "(" "h" "n" \lower #0.4 \fontsize #-3 "sns" ")" }8 "(.t)"8 "(⥣⥙)"8 "(d7)"16 "(os)"16 "(ucn)"4 |
-  \markup \concat { "(" "é" "c" \lower #0.4 \fontsize #-3 "hch" ")" }8 "f"16 "7"16 "f"4 "(udn⥥)"8 "é"16 "f"16 "(d7)"8 "⥙"16 "⥎"16 "(bdzv)"8 "(é⥎c)"8 "(.bd)"8 "(⥎h)"8 "(⥣cl)"8 "s"16 "(hv)"16 "(dn⥥)"8 "r"16 "s"16 |
-  "(.tn)"8 "(⥎r)"16 "(⥙⥥)"16 "(bdzv)"4 "(⥎h⥙)"4 \markup \concat { "(" "d" "v" \lower #0.4 \fontsize #-3 "8v8" ")" }8 "r"8 "(u⥙8)"8 "(⥎v)"8 "(⥤7)"8 "(é8)"8 "(o.v)"8. "⥥"16 "(⥎sr)"8. "(tn)"16 |
-  "(⥣⥙s)"8 "é"16 "(bzt)"16 "(⥎c⥙)"8 "j"16 "z"16 "(uc)"8 "b"16 "(a’)"16 "(idt)"8 "b"8 "(⥣⥎s)"8 "é"16 "."16 "(éc)"4 "(i⥣bn)"4 "c"4 |
-  "(ibn)"4 "z"8 "é"8 "(a.g)"8 "é"16 "b"16 "(⥎⥙)"8 "t"16 "s"16 "(u⥣t⥥)"8 "d"8 "⥙"8 "(⥎g)"8 \markup \concat { "(" "u" "⥎" \lower #0.4 \fontsize #-3 "b⥎b" "n" ")" }8 "z"8 "z"8 "(és)"16 "(.t)"16 |
-  "(d⥙)"8 "6"16 "z"16 "(u.6)"4 "(odz7)"4 "(a’s)"4 "(.cn)"4 "(4z)"4 "(a⥎g)"8 "c"8 "’"8 "(u⥤n)"8 |
-  "(j⥎zs)"8 "n"8 "(ag)"4 "(.zn)"4 \markup \concat { "(" "⥎" \lower #0.4 \fontsize #-3 "⥤⥎⥤" "d" ")" }8 "é"8 "(ou.⥤dzn)"1 |
+  "(a,.)"2 "s"2 "(ou.⥤)"2 "(a,zs)"4 "(⥢un)"4 |
+  "6"8 "(zs)"8 "(ao⥎s)"4 "(u⥣)"8 "z"8 "(.zt)"4 "(éd⥎)"4 "6"4 "(ou.dz⥤)"4. "c"16 "h"16 |
+  "(.bd)"4 "’"4 "(⥣é)"4 "d"4 "(.4)"8 "h"8 "(éà6)"4 "(bzn)"8 "."8 "."4 |
+  "(é⥎g)"4 "(⥣n)"4 "(.4z)"4 "r"8 "o"8 "(é↹)"8 "n"8 "(dcn)"4 "(eoéh)"4 "g"8 "z"8 |
+  "(ué6n)"8 "⥎"8 "(dt)"8 "(uc)"8 "(,àz)"4 "(⥔c⥎)"8 "à"8 "(dt)"8 ","8 "(,.’zs)"4 "(⥔éc)"8 "t"8 "(bdt)"4 |
+  "(àc)"4 "⥎"8 "’"8 "(idt)"4 "(bz)"8 "a"8 "(uz)"4 "(é6)"8 "n"8 "(4z)"8 "r"16 "⥙"16 "(aà⥎f)"4 |
+  "(un)"8 "z"8 "(bz)"4 "(uén)"4 "(d6)"8 "s"8 "(ou.dz⥤)"1 |
+  "(,b’)"4 "z"4 "."8 "’"8 "(c⥎)"4 "(,zt)"4 "é"4 "(ubc)"4 "s"4 |
+  "(in)"4 "à"4 "(3ud)"4 "s"4 "(out)"8 "o"8 "(e⥔⇁⥎)"8 "o"8 "(iu)"8 "z"8 "(b6)"8 "(ah)"8 |
+  "(ué6)"4 "⥙"8 "a"16 "i"16 "(eac)"4 "r"4 "(bn)"8 "c"8 "h"4 "d"4 "(és)"4 |
+  "(.t)"4 "à"4 "b"4 "(⥔⥎)"4 "(,zv)"4 "é"4 "(.s)"4 "(u⥙)"4 |
+  "(aàf)"4 "(tn)"4 "(⥎s)"4 "(bzf)"4 "(u6n)"8 "à"8 "(.bz)"4 "(u⥣é⥎)"4 "(o.t)"4 |
+  "(u⥣és)"8. "n"16 "(.bt)"4 "(⥣à⥎)"8. "d"16 "(.bz)"4 "(u⥣éà⥎)"8. "d"16 "(.bzt)"4 "(u⥣⥎s)"8. "n"16 "(.zt)"4 |
+  "(écn)"8. "r"16 "(ehg)"4 "(uéd6⥎n)"1. |
+  "t"4 "(’z)"4 "s"4 "(c⥎)"4 "n"4 "(zt)"8 "(⥎s)"8 "t"8 "(c⥎)"8 "(’z)"8 "d"8 |
+  "(’s)"8 "d"8 "(àf)"8 "s"8 "(csn)"8 "⥤"16 "⥎"16 "(z⥤)"4 "(hzs)"8 "à"8 "c"8 "t"16 "⥎"16 "(àz)"8 "c"8 "(hzs)"4 |
+  "(⥔c⥎)"4 "n"8 "h"8 "(.dt)"8 "h"16 "c"16 "(zr)"4 "(éc)"8 "n"8 "(hs)"8 "(.t)"8 "(⥔⥎)"8 "(d⥤)"16 "(os)"16 "(ucn)"4 |
+  "(éh)"8 "g"16 "⥤"16 "g"4 "(udn⥙)"8 "é"16 "g"16 "(d⥤)"8 "⥎"16 "à"16 "(bdzv)"8 "(éàc)"8 "(.bd)"8 "(àh)"8 "(⥔cl)"8 "s"16 "(hv)"16 "(dn⥙)"8 "r"16 "s"16 |
+  "(.tn)"8 "(àr)"16 "(⥎⥙)"16 "(bdzv)"4 "(àh⥎)"4 "(d⥥)"8 "r"8 "(u⥎⥥)"8 "(àv)"8 "(4⥤)"8 "(é⥥)"8 "(o.v)"8. "⥙"16 "(àsr)"8. "(tn)"16 |
+  "(⥔⥎s)"8 "é"16 "(bzt)"16 "(àc⥎)"8 ","16 "z"16 "(uc)"8 "b"16 "(a’)"16 "(idt)"8 "b"8 "(⥔⇁s)"8 "é"16 "."16 "(éc)"4 "(i⥔bn)"4 "c"4 |
+  "(ibn)"4 "z"8 "é"8 "(a.f)"8 "é"16 "b"16 "(à⥎)"8 "t"16 "s"16 "(u⥔t⥙)"8 "d"8 "⥎"8 "(àf)"8 "(ubn)"8 "z"8 "z"8 "(és)"16 "(.t)"16 |
+  "(d⥎)"8 "6"16 "z"16 "(u.6)"4 "(odz⥤)"4 "(a’s)"4 "(.cn)"4 "(⥢z)"4 "(aàf)"8 "c"8 "’"8 "(u4n)"8 |
+  "(,àzs)"8 "n"8 "(af)"4 "(.zn)"4 "(4d)"8 "é"8 "(ou.4dzn)"1 |
 }
 
 \score {
