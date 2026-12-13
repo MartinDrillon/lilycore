@@ -54,18 +54,18 @@ ornement.prall = +1 | 0 +1 0
 
 #la1   = ⥢
 #la#1  = 1
-#si1   = ↼
+#si1   = ⥒
 
-#   ⥢ ↼ e ⥔ ⥣   ⥥ ⥙ ⥎ ⇁ ⥤
+⥢ ⥒ e ⥘ ⥣   ⥥ ⥕ ⥎ ⥓ ⥤
 
-do2   = ↼
+do2   = ⥒
 do#2  = 2
-ré2   = i
+ré2   = p
 ré#2  = ê
-mi2   = a
-fa2   = u
+mi2   = è
+fa2   = y
 fa#2  = 3
-sol2  = o
+sol2  = q
 sol#2 = w
 la2   = e
 la#2  = ⥢
@@ -76,15 +76,15 @@ do#3  = j
 ré3   = u
 ré#3  = ❟
 mi3   = o
-fa3   = ⥔
+fa3   = ⥘
 fa#3  = ⥣
-sol3  = ◦
+sol3  = .
 sol#3 = ?
 la3   = é
 la#3  = 4
 si3   = b
 
-ClefSol do4   = ⇁
+ClefSol do4   = ⥓
 ClefFa do4    = à
 do#4  = ↹
 ré4   = d
@@ -103,7 +103,7 @@ do#5  = g
 ré5   = n
 ré#5  = f
 mi5   = r
-fa5   = ⥙
+fa5   = ⥕
 fa#5  = ⥥
 sol5  = v
 sol#5 = k

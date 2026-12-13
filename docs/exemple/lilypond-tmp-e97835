@@ -1,0 +1,1 @@
+<< /OutputFile (./lilypond-tmp-c66a15.pdf) /CompatibilityLevel 1.4 /PageSize [595.28 841.89] /OutputDevice /pdfwrite >> setpagedevice /.setdefaultscreen where { pop .setdefaultscreen } { (Warning: .setdefaultscreen not available) print } ifelse newpath fill (./lilypond-tmp-c66a15) (r) file  run
