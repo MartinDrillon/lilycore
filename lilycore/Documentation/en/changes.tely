@@ -1,0 +1,906 @@
+\input texinfo @c -*- coding: utf-8; mode: texinfo; -*-
+
+@settitle LilyPond Changes
+
+@dircategory LilyPond -- the music typesetter
+@direntry
+* Changes: (lilypond-changes).          News since version 2.26.
+@end direntry
+
+@include en/macros.itexi
+
+@documentencoding UTF-8
+@documentlanguage en
+@afourpaper
+
+@macro manualIntro
+This document lists changes and new features
+in LilyPond version @version{} since 2.26.
+@end macro
+
+@lilyTitlePage{Changes}
+
+@ignore
+
+HINTS
+
+* only show verbatim input for syntax/input changes
+
+* try to be as brief possible in those cases
+
+* don't try to provide real-world examples, they often get too big,
+which scares away people.
+
+* Write complete sentences.
+
+* only show user-visible changes.
+
+@end ignore
+
+@warning{LilyPond releases can contain syntax changes, which may
+require modifications in your existing files written for older
+versions so that they work in the new version.  To upgrade files,
+it is @strong{strongly recommended} to use the @command{convert-ly}
+tool distributed with LilyPond, which is described in
+@rprogram{Updating files with convert-ly}.  @command{convert-ly} can
+perform almost all syntax updates automatically.  Frescobaldi users can
+run @command{convert-ly} directly from Frescobaldi using
+@qq{Tools > Update with convert-ly@dots{}}.  Other editing
+environments with LilyPond support may provide a way to run
+@command{convert-ly} graphically.}
+
+
+@c Don't remove this top-level menu; it is needed to suppress automatic
+@c generation of a `@detailmenu` block by `texi2any` up to version 7.2.
+@menu
+* Major changes in LilyPond::
+* New for musical notation::
+* New for specialist notation::
+* Miscellaneous improvements::
+@end menu
+
+
+@contents
+
+
+@node Major changes in LilyPond
+@unnumbered Major changes in LilyPond
+
+@itemize
+
+@item
+After having passed its 20th anniversary in the issue tracker,
+issue@tie{}34 (grace synchronization) has been closed.  LilyPond
+will now in simultaneous music move items like keys, clefs, line
+breaks, bars, property overrides and so on before grace music in
+other tracks.  It is no longer necessary to @q{grace-pad} the
+other tracks for proper timing.  This is particularly helpful when
+creating @q{timing tracks} with common elements like marks, time
+signature and clef changes and so on.  The change is an inherent
+part of LilyPond's timing now.
+
+A new command @code{\rigid} can be used for selectively disabling
+music from moving before grace material in parallel contexts.
+
+@lilypond[quote,verbatim]
+<<
+  \new Staff { \grace g'8 c''1 }
+  \new Staff { \clef "bass" c1 }
+>>
+
+<<
+  \new Staff { \grace g'8 c''1 }
+  \new Staff { \rigid \clef "bass" c1 }
+>>
+@end lilypond
+
+@item
+Scheme performers created with @code{make-performer} can now
+directly generate MIDI messages.  Functions
+@code{midi-announce-@/controller},
+@code{midi-announce-@/controller-14bit}, @code{midi-announce-rpn},
+@code{midi-announce-nrpn},
+@code{midi-announce-@/pitch-bend-@/range},
+@code{midi-announce-@/pitch-bend},
+@code{midi-announce-@/channel-@/pressure},
+@code{midi-announce-@/program-@/change},
+@code{midi-announce-@/gm-system-on} generate particular MIDI
+messages; lower-level procedures with a name starting with
+@code{ly:performer-@/announce-} can generate other channel, meta,
+and sysex messages.  Among other uses, this makes it possible to
+adapt LilyPond's output for use with specific MIDI devices.
+
+@item
+Book and bookpart expressions now have different and separate
+types that can be tested using @code{ly:book?} and
+@code{ly:bookpart?}.  A predicate testing for either (like
+@code{ly:book?} did before) is available as
+@code{ly:book-or-bookpart?}.
+
+Book and bookpart identifiers as well as calls to syntactic scheme
+functions defined using @code{define-scheme-function} and
+returning book or bookpart expressions can now be directly used
+instead of book or bookpart blocks.
+
+@item
+@code{\book} and @code{\bookpart} blocks now contain their own
+local scopes for variables.  This scope is active across the block
+and contains all variables defined within the block.  As one
+consequence, assignments to variables are now permitted within
+@code{\book} and @code{\bookpart} blocks, making it easier to
+restructure standalone LilyPond files by wrapping them into books
+or bookparts.  Outside of the containing block, the variables are
+not visible.  The public interface of the module containing a book
+or bookpart's variables can be accessed programmatically using the
+new Scheme function @code{ly:book-scope}; accessors
+@code{ly:book-lookup} and @code{ly:book-set-variable!} are also
+provided.
+
+@item
+Books and bookparts may now contain output definition blocks
+@code{\layout} and/or @code{\midi} in addition to @code{\paper}
+(which was always possible).  Those take their initial settings
+from the current active scope.  If a bookpart has its own
+@code{\layout} block, that provides a default for typesetting all
+scores it includes that don't have an output definition of their
+own.  The same holds for a book.  Since a score produces only MIDI
+when it explicitly includes a @code{\midi} block, there is no
+similar default behavior for MIDI at processing time.
+
+@end itemize
+
+@ignore
+
+@node Notes for source compilation and packagers
+@unnumberedsec Notes for source compilation and packagers
+
+See if we need this again...
+
+This section is aimed at enthusiasts compiling LilyPond from source
+and packagers preparing LilyPond for distribution.  If you are not
+part of either group, you can skip over this section.
+
+@end ignore
+
+@need 1500
+@node New for musical notation
+@unnumbered New for musical notation
+
+@itemize
+
+@item
+Tuplet brackets that are printed are now placed outside the staff, as
+recommended by Gould.  If the staff is the only thing that pushes a
+bracket outward, the bracket is made horizontal.  Setting
+@code{TupletBracket.staff-padding} to @code{#f} allows brackets to move
+into the staff again.
+
+Tuplet numbers whose bracket is not printed are now placed at least
+partially outside the staff.  The property
+@code{TupletNumber.max-staff-overlap} sets the fraction of the number's
+height that may lie inside the staff (default 0.5, so the number is
+centered on the staff edge); @code{#f} disables the constraint.
+Alternatively, @code{TupletNumber.staff-padding} sets the distance
+between the staff and the number.
+
+Scores that relied on the previous placement may change.  To
+approximate the old behavior:
+@itemize
+@item
+To let brackets enter the staff, set
+@code{TupletBracket.staff-padding} to @code{#f}.
+@item
+To keep isolated numbers outside the staff with a given clearance, set
+@code{TupletNumber.staff-padding}; roughly the old clearance was
+@code{TupletBracket.staff-padding} plus @code{TupletBracket.padding}
+minus half the height of the number.
+@item
+To turn off the new number placement, set
+@code{TupletNumber.max-staff-overlap} to @code{#f}.
+@end itemize
+
+@end itemize
+
+
+@node Pitches improvements
+@unnumberedsec Pitches improvements
+
+None so far.
+
+@node Rhythm improvements
+@unnumberedsec Rhythm improvements
+
+@itemize
+
+@item
+Setting the new context property @code{beamSenzaMisura} to
+@code{#f} prevents automatic beaming in free time without
+disabling it in general.
+
+@lilypond[verbatim,quote]
+\fixed c' {
+  \set beamSenzaMisura = ##f
+  \senzaMisura
+  f8 e f d e c d d4
+}
+@end lilypond
+
+@item
+@code{strictBeatBeaming} has a new default value, @code{on-beat}.
+Like @code{#t}, it creates fractional beams to avoid beaming
+across beats, but unlike @code{#t}, it does not create fractional
+beams based on sub-beat rhythmic importance.
+
+@lilypond[quote]
+exampleRhythm = {
+  \time 2/4
+  8.->[ 16 16-> 16 8]
+  \time 6/8
+  8.->[ 16 16 16] 4.->
+}
+
+<<
+  \new RhythmicStaff \with {
+    strictBeatBeaming = ##f
+    instrumentName = \markup \typewriter "#f"
+  } \exampleRhythm
+  \new RhythmicStaff \with {
+    instrumentName = \markup \typewriter "on-beat"
+  } \exampleRhythm
+  \new RhythmicStaff \with {
+    strictBeatBeaming = ##t
+    instrumentName = \markup \typewriter "#t"
+  } \exampleRhythm
+>>
+@end lilypond
+
+@item
+@code{\markup \rhythm} now supports bar lines.
+
+@lilypond[quote,verbatim]
+\markup {
+  M'aidez!
+  \rhythm { 8 8 8 \bar "!" 4 4 4 \bar "!" 8 8 8 }
+}
+@end lilypond
+
+@item
+For the sake of convenience, various commands can now use music to
+specify some duration in a manner similar to @code{\skip}.  The
+music used as duration specification will not get typeset;
+specifying pitches or other events has no effect.  For that
+reason, the typical form will just be a list of durations, like
+@code{@{2. 16@}}, or even @code{@{\tuplet 3/2 @{8 8@}@}}.
+
+The commands in question are @code{\after}, @code{\partial}, and
+@code{\setMeasureLengthFromHere}.
+
+@lilypond[quote,verbatim]
+\fixed c' {
+  {
+    \after {2. 16} -> \*16 c16
+  }
+}
+@end lilypond
+
+There is no difference in the result to using the equivalent
+duration @code{16*13} instead of @code{@{2. 16@}} here.
+
+@item
+The new @code{\senzaMisura} command institutes ``free time'' and
+optionally prints an @q{X} time signature.  The sign is enabled
+with @code{\senzaMisuraTimeSignatureX} and disabled with
+@code{\senzaMisuraTimeSignatureOff}.
+
+@lilypond[quote,verbatim]
+\fixed c' {
+  \senzaMisuraTimeSignatureX
+  \senzaMisura
+  c8 d e f g f e f g1
+  g8 a g f e d c e d1
+}   
+@end lilypond
+
+@item
+The new @code{\measure} command changes the measure length to
+match the duration of the given music and restores it afterward.
+
+@lilypond[quote,verbatim]
+\fixed c'' {
+  d2( c)
+  \measure { d\breve }
+}
+@end lilypond
+
+@item
+The new @code{\measureRemainder} command is similar to
+@code{\measure}, but it can be used to complete a measure that has
+already begun.
+
+@item
+The new @code{\setMeasureLengthFromHere} command simplifies
+creating irregular measures by setting the measure length relative
+to the current measure position.  This complements
+@code{\partial}, which changes the measure position relative to
+the measure length.  The new @code{\setDefaultMeasureLength}
+command restores the measure length to the value dictated by the
+time signature.
+
+@item
+The new @code{\premeasure @var{music}} command is an abbreviation
+for @code{\partial @var{duration} @var{music}} that computes the
+duration automatically.
+
+@item
+By default, strictly alternating meters consisting of 4/4 and 2/2
+are printed in a historic style using multiple C or cut-C symbols.
+
+@lilypond[quote,verbatim]
+{
+  \time #'((2 . 2) (2 . 2))
+  b'1 2 2
+}
+@end lilypond
+
+@item
+The automatic beaming algorithm now can be told to interrupt an
+automatically created beam at some point using @code{\beamBreak}.
+Similarly, using @code{\noBeamBreak}, two adjoining notes can
+be forced to get beamed together:
+
+@lilypond[quote,verbatim]
+\relative {
+  c''8 c c c d d \beamBreak d d
+  \time 2/4
+  c8 8 8 8
+  8 8 \noBeamBreak 8 8
+  4. 8 \noBeamBreak
+  8 4 8
+}
+@end lilypond
+
+@end itemize
+
+
+@node Expressive mark improvements
+@unnumberedsec Expressive mark improvements
+
+@itemize
+
+@item
+Tempo marks and spanners are now available.  Their engravers
+default to working at @code{Score} level. A @code{TempoSpanner} is
+started with @code{\tempoSpan}.  It ends at next @code{TempoMark},
+@code{MetronomeMark}, or runs to the very end of the score.  To
+set a @code{TempoMark} at end of score the special
+@code{\tempoEndMark} is provided.  The @code{TempoSpanner} is
+aligned with any @code{TempoMark} or @code{MetronomeMark} present
+at start or end by @code{TempoLineSpanner}.  The
+@code{TempoLineSpanner} is broken automatically when consecutive
+tempo spanners have different directions. Manual breaking
+@code{TempoLineSpanner} is possible by using
+@code{\breakTempoSpan}.  This is similar to
+@code{DynamicLineSpanner}.
+
+@lilypond[quote,verbatim]
+{
+  b1 \tempoMark "accelerando" \tempoSpan
+  b1 b b
+  \tempo "Allegro" 4 = 120
+  b'1 b'
+  \fine
+}
+@end lilypond
+
+Additionally, the left or right text of @code{TempoSpanner} may be set.
+
+@lilypond[quote,verbatim]
+{
+  \tempoMark "Allegro"
+  \override Score.TempoSpanner.to-barline = ##f
+  \override Score.TempoSpanner.style = #'dotted-line
+  \override Score.TempoSpanner.dash-period = #1
+  \override Score.TempoSpanner.thickness = 4
+  \override Score.TempoSpanner.padding = -0.05
+  \override Score.TempoSpanner.bound-details.left.text = "accelerando"
+  \override Score.TempoSpanner.bound-details.right.arrow = ##t
+  \override Score.TempoSpanner.bound-details.right.text = "molto "
+  \tempoSpan
+  b'1 b' b' b' b' b''
+  \tempoEndMark "Vivace"
+  \fine
+}
+@end lilypond
+
+@end itemize
+
+
+@node Repeat improvements
+@unnumberedsec Repeat improvements
+
+@itemize
+
+@item
+Chord repetition now includes harmonics.
+
+@lilypond[quote,verbatim]
+\relative {
+  <a' d\harmonic>1~ q
+}
+@end lilypond
+
+@end itemize
+
+@node Editorial annotation improvements
+@unnumberedsec Editorial annotation improvements
+
+@itemize
+
+@item
+The Scheme function @code{parenthesize-stencil} got an optional
+argument to lengthen the parentheses.
+
+@item
+The Scheme function @code{bracketify-stencil} got an optional
+argument to lengthen the brackets.
+
+@end itemize
+
+
+@node Text and font improvements
+@unnumberedsec Text and font improvements
+
+@itemize
+
+@item
+The @code{\fill-line} markup command now removes empty stencils except the
+leftmost and rightmost ones, which are never removed.
+This offers the possibility to use the gained space for positioning the
+remaining elements.
+Non-empty stencils like @code{\null} are not removed.
+
+@lilypond[quote,verbatim]
+\markup \column {
+  \fill-line { | | | | | | | | | }
+  \fill-line { "" | | | | | | | "" }
+  \fill-line { "" | | \null | \null | | "" }
+  \fill-line { "" | | "" | "" | | "" }
+}
+@end lilypond
+
+@item
+An equal sign was added to the Emmentaler font.
+
+@item
+An @q{X} time signature was added to the Emmentaler font.  It can
+optionally be printed when meter is canceled with the new
+@code{\senzaMisura} command.  Use of the sign is enabled with
+@code{\senzaMisuraTimeSignatureX} and disabled with
+@code{\senzaMisuraTimeSignatureOff}.
+
+@lilypond[quote]
+{
+  \senzaMisuraTimeSignatureX
+  \time 2/8
+  \*2 c'8
+  \senzaMisura
+  \measure { \*17 c'8 }
+}
+@end lilypond
+
+@item
+Text variant glyphs for common time and cut time symbols were
+added to the Emmentaler font.  They can be either accessed
+directly as Unicode characters or using the
+@code{\text-common-time} and @code{\text-cut-time} markup
+commands.
+
+@lilypond[quote]
+\markup {
+  Common time \concat{ "(" \tiny\number{𝄴} ")," }
+  cut time \concat{ "(" \tiny\number{𝄵} ")." }
+}
+@end lilypond
+
+@item
+Fonts may be changed in a single markup using @code{\font-select}.
+The font names for the serif, sans and typewriter families are
+chosen independently.
+
+@lilypond[quote,verbatim]
+\markup \font-select #'((sans . "DejaVu Sans")
+                        (typewriter . "DejaVu Sans Mono"))
+{
+  \sans \line { Sans-serif font. }
+  \typewriter \line { Typewriter font. }
+  \line { Default serif font. }
+  \font-select #'(serif . "DejaVu Serif")
+  \line { Changed serif font. }
+}
+@end lilypond
+
+@end itemize
+
+
+@node New for specialist notation
+@unnumbered New for specialist notation
+
+@itemize
+
+@item
+The new property @code{SystemStartBar@/.collapse-@/first-@/height}
+supports printing a systemic bar line at the beginning of the
+score without printing one after each line break.
+
+@lilypond[quote]
+\layout {
+  ragged-right = ##t
+  indent = 15
+  \context {
+    \Score
+    \override SystemStartBar.collapse-first-height = 0
+    \override SystemStartBar.thickness = 3
+    \remove Bar_number_engraver
+  }
+}
+
+\new KievanStaff \with { instrumentName = "Даниїл" } {
+  \senzaMisura
+  \measure { b\breve c'4 a1 \caesura } \break
+  \measure { c'\breve b8[ a] b1 \caesura }
+  \fine
+}
+@end lilypond
+
+@item
+The chord name input @code{@var{x}:1/@var{x}} gets now rendered as
+@q{N.C./@var{x}}.
+
+@lilypond[quote, verbatim]
+\chords { d:1/d }
+@end lilypond
+
+@item
+White mensural ligatures now support final ascending longae facing backwards,
+obey tweaks in more cases, and handle errors more gracefully.
+
+@lilypond[quote,ragged-right,verbatim]
+\score {
+  \new PetrucciStaff {
+    \clef "petrucci-c4"
+    \[ g\breve f \tweak ligature-pes ##t c'\longa \]
+  }
+}
+@end lilypond
+
+@item
+Stanza numbers in lyrics are now created with a dedicated @code{\stanza ...}
+command.  This replaces the former syntax @code{\set stanza = ...}.
+
+@lilypond[quote,ragged-right,verbatim]
+\relative {
+  c'4 c g' g
+  a a g2
+}
+\addlyrics {
+  \stanza "1."
+  Twin -- kle, twin -- kle, lit -- tle star
+}
+\addlyrics {
+  \stanza "2."
+  When the bla -- zing sun is gone
+}
+@end lilypond
+
+@item
+Stanza numbers in lyrics can now be auto-repeated at the beginning of each
+line.  To activate this feature, set the @code{stanzaReminders} property to
+@code{#t}:
+@lilypond[quote,ragged-right,verbatim]
+\new Voice \relative {
+  \key e \minor
+  b'4 b a g
+  fis2 e \break
+  b'4 cis d b
+  e2 dis \break
+  e4 g fis fis
+  e1
+}
+\addlyrics {
+  \stanza "1."
+  \set stanzaReminders = ##t
+  Je -- su, mei -- ne Freu -- de,
+  mei -- nes Her -- zens Wei -- de,
+  \set stanzaReminderText = "(1st)"
+  Je -- su, mei -- ne Zier.
+}
+\addlyrics {
+  \stanza "2."
+  Un -- ter dei -- nem Schir -- men
+  bin ich vor den Stür -- men
+  \set stanzaReminders = ##t
+  \set stanzaReminderText = #make-tiny-markup
+  al -- ler Fein -- de frei.
+}
+@end lilypond
+
+@item
+An alternative to using @code{\pes} and @code{\flexa} (which
+internally do the same) is the command @code{\~}.  This isn't new
+(being introduced in 2003); however, it stayed undocumented and
+was broken for some time.
+
+@lilypond[quote,verbatim,staffsize=26]
+\new VaticanaScore {
+  \new VaticanaVoice \relative {
+    \[ a \pes b \flexa g \]
+  }
+}
+@end lilypond
+
+@lilypond[quote,verbatim,staffsize=26]
+\new VaticanaScore {
+  \new VaticanaVoice \relative {
+    \[ a \~ b \~ g \]
+  }
+}
+@end lilypond
+
+@item
+An auxiliary key for the left hand, @code{aes}, has been added to
+the @code{clarinet}, @code{bass-clarinet}, and
+@code{low-bass-clarinet} woodwind diagrams.  Additionally, the
+shapes and positions of the left- and right-hand keys have been
+refined.
+
+@lilypond[quote,verbatim]
+\markup \woodwind-diagram #'bass-clarinet
+  #'((cc . ())
+     (lh . (aes cis R a gis f))
+     (rh . ()))
+@end lilypond
+
+@item
+LilyPond supports fingering diagrams for the low bass clarinet, also
+known as the low C bass clarinet.  This feature was introduced in
+version 2.13.27 (released in 2010) but was not properly documented
+until now.
+
+@end itemize
+
+
+@node Miscellaneous improvements
+@unnumbered Miscellaneous improvements
+
+@itemize
+
+@item
+@command{lilypond-book} has a new option,
+@option{--quote-log-on-failure=@var{n}}, which when
+@option{--redirect-lilypond-output} is also used, copies up to
+@var{n} lines of the log file to the terminal if the
+@command{lilypond} run fails.
+
+@item
+@code{\breakAlignInsert} has been changed into an override.  That
+means that all of the prefixes @code{\temporary}, @code{\once},
+and @code{\undo} now work with it.  It also means that to get the
+previous behavior of additional commands being accumulative in
+effect rather than replacing the effects of preceding
+@code{\breakAlignInsert} commands, you need to use
+@code{\temporary \breakAlignInsert}.  This can be avoided by
+combining multiple @code{breakAlignInsert} calls into a single one
+by using comma-separated lists for each of its three arguments.
+If they don't have the same length, the shorter lists will get
+padded to the length of the longest list by repeating their last
+element.
+
+So
+
+@example
+\breakAlignInsert key-cancellation before staff-bar
+\temporary \breakAlignInsert clef before key-cancellation
+@end example
+
+can be replaced with
+
+@example
+\breakAlignInsert key-cancellation,clef before staff-bar,key-cancellation
+@end example
+
+@item
+@command{lilypond-book} now skips comments when calculating
+checksums for avoiding duplicate work, leading to faster
+compilation in projects containing numerous snippets differing
+only in comments.  This optimisation can be disabled using the
+@code{--full-checksum} option.
+
+@item
+Setting a context's @code{keepAlive} property to @code{#t} keeps
+it from terminating when its input ends: it will stay available
+for picking up with @code{\context @dots{} = @dots{}} until the
+end of score or until the @code{keepAlive} property is reset
+again.  This is useful for allowing spanners to connect context
+instances created by the part combiner or @code{<< @dots{} \\
+@dots{} >>} or for keeping segments of lyrics or ossia staves
+within the same vertical space.
+
+@lilypond[verbatim,quote]
+\context Staff = "one" \relative c' {
+  c1 |
+  << { d1 }
+     \context Staff = "foo" \with {
+       alignAboveContext = "one"
+       keepAlive = ##t
+     }
+     { \once\omit Staff.BarLine
+       \once\omit Staff.TimeSignature
+       g4 a \stopStaff }
+  >> |
+  << { e1 }
+     \context Staff = "foo"
+     { \startStaff \clef "treble" a4 g
+       \set Staff.keepAlive = ##f }
+  >> |
+}
+@end lilypond
+
+@item
+The @code{lilypond-mode} included in the repository has seen a
+massive overhaul and now does a much better job at indenting and
+highlighting both LilyPond code itself as well as integrated
+Scheme passages while maintaining high responsiveness.  Its job
+control allows keeping the previewer open while running new
+LilyPond jobs.  It has been tested on Emacs@tie{}29; it is
+expected that somewhat older versions will also work, depending on
+the quality of their @code{syntax-ppss} support.
+
+@item
+This is of interest for Scheme programmers writing grob callbacks:
+the pure part of an unpure-pure container no longer needs to take
+the range of columns as the arguments @var{start} and @var{end}
+after the grob.  Instead, it takes the same arguments as the
+unpure part and, if it needs the range of columns, retrieves it
+with @code{(*start*)} and @code{(*end*)}.  @code{(*pure?*)} tells
+whether a pure calculation is going on.  Existing functions with
+the old signature keep working.  The shorthands
+@code{pure-callback}, @code{fixed-callback}, and
+@code{unpure-callback} create an unpure-pure container from a
+single function, which in the first case is also called as the
+pure part, in the second case is evaluated like an unpure function
+even for pure lookups, and in the third case is only evaluated in
+the unpure phase.
+
+This last wrapper's behavior is identical to the normal behavior
+for unwrapped procedures, except that unwrapped procedures now are
+no longer used as callbacks for properties that can take a
+procedure itself as legitimate value.  There are very few of them,
+and you almost never want to provide them using a callback.  But
+when you do, @code{unpure-callback} will do the trick.
+
+@item
+When non-musical items like clefs and key and time signatures are
+aligned across staves, LilyPond no longer arranges the respective
+columns sequentially when there is no actual overlap of such
+elements in any single staff (the actual unit that is being
+checked for overlap is a @code{VerticalAxisGroup} rather than a
+staff).  This behavior can be overriden by setting the
+@code{break-align-globally} property on single grobs or on an
+entire @code{VerticalAxisGroup}.
+
+The following example shows how two different @code{\layout}
+blocks render the same score when there is no staff containing
+both a @code{KeySignature} and @code{KeyCancellation} grob:
+
+@lilypond[verbatim,quote]
+\score {
+  \new StaffGroup
+  <<
+    \new Staff {
+      \key fis \major
+      fis'1
+      \key c \major
+      g'1
+    }
+    \new Staff {
+      \key c \major
+      d'1
+      \key b \major
+      dis'1
+    }
+  >>
+  \layout {
+    \override Staff.KeySignature.break-align-globally = ##t
+    \set StaffGroup.instrumentName = "old"
+  }
+  \layout {
+    \set StaffGroup.instrumentName = "new"
+  }
+}
+@end lilypond
+
+@item
+The @code{output-filename} and @code{output-suffix} variables can now
+be set in @code{\midi} blocks, to give each MIDI file generated from
+a score a name of its own.  A suffix set there replaces the suffix of
+the book.
+
+The names of MIDI files are now numbered independently of the names of
+printed output files.  When the output file name of a book is numbered
+(for example @file{test-1.pdf} for the second book in @file{test.ly}),
+the names of its MIDI files are always numbered too, as in
+@file{test-1-1.midi} and @file{test-1-2.midi}.  Previously, the numbers
+could clash with those of other books.
+
+@item
+The @command{lilypond-book} snippet option @option{notime} uses
+the new @code{\senzaMisura} mode.  In previous releases,
+@option{notime} used the default @code{\time 4/4}, prevented
+engraving time signatures, and set @code{\cadenzaOn}, which
+defeated automatic beaming.
+
+@item
+Producing SVG output with the legacy @option{-dbackend=svg} backend is now much
+faster for large scores, due to caching extracted glyphs from the SVG font file.
+
+@item
+The new @code{\verboseBarNumbers} command simplifies documentation
+examples where bar numbers are a central concern.  It might also
+be useful for debugging.
+
+@item
+The new commands @code{\startGradualTempoChange} and
+@code{\stopGradualTempoChange} describe a temporary departure from
+the prevailing tempo.  They have optional markup arguments for
+producing a visual @code{\tempoMark} and @code{\tempoEndMark},
+respectively.
+
+@item
+These functions, which have been deprecated since version 2.13.19,
+have been removed: @code{\deprecatedcresc},
+@code{\deprecatedendcresc}, @code{\deprecateddim}, and
+@code{\deprecatedenddim}.
+
+@item
+The @code{glyph-name} property of a @code{NoteHead} grob now contains a
+fully qualified glyph name, as documented.  It is no longer necessary to
+replace the stencil just to draw a different note head glyph; setting this
+property suffices.
+@lilypond[quote,ragged-right,verbatim]
+{
+  c'4
+  \once\override NoteHead.glyph-name = "noteheads.s2triangle"
+  c'4
+}
+@end lilypond
+As a side effect, the Scheme function @code{note-head::calc-glyph-name}
+is not needed anymore and will be removed after a deprecation cycle.
+Depending on the intended use case, its use may be replaced either by
+accessing the @code{glyph-name} property of a specific @code{NoteHead}
+grob, or by calling @code{select-head-glyph} for a specific notehead
+style and duration-log.
+
+@item
+The new Scheme function @code{ly:make-point-and-click-uri} creates the URIs used
+for point and click functionality in PDF and SVG files.  This function can be
+redefined to add URIs appropriate for text editors directly to PDF and SVG
+files. For example, to create URIs for Visual Studio Code:
+@lilypond[verbatim,quote]
+#(set! ly:make-point-and-click-uri (lambda (percent-encoded-path line column)
+  (ly:format "vscode://file~a:~a:~a"
+             percent-encoded-path
+             line
+             (1+ column))))
+@end lilypond
+
+@end itemize
+
+
+@ifhtml
+For older news, go to
+@uref{https://lilypond.org/doc/v2.26/Documentation/changes/},
+or @uref{../,go back} to the Documentation index.
+
+@end ifhtml
+
+@bye

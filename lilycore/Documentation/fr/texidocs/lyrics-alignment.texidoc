@@ -1,0 +1,12 @@
+%% Translation of GIT committish: b1311a5694133c9694e180cdbdc693614334d61d
+  texidocfr = "
+L'alignement horizontal des paroles peut se gérer à l'aide de la
+propriété @code{self-alignment-X} de l'objet @code{LyricText}.
+Les valeurs @code{-1} ou @code{#LEFT} produiront un alignement par la
+gauche, les valeurs @code{0} ou @code{#CENTER} un alignement centré, et
+les valeurs @code{1} ou @code{#RIGHT} un alignement par la droite.
+D'autres valeurs numériques sont permises -- attention à ne pas oublier
+le préfixe Scheme @samp{#} en cas de nombre négatif.
+"
+
+  doctitlefr = "Alignement des syllabes"

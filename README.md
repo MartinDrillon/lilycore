@@ -1,1 +1,455 @@
-# lilycore
+# lilypond — paroles automatiques `\lyricmode` (aide au déchiffrage)
+
+Génère automatiquement un bloc `\lyricmode` qui remplace chaque note d'une
+partition LilyPond par le symbole court de la touche iteMX2 correspondante,
+puis compile le résultat en PDF. Prérequis : **Python 3.13** (bibliothèque
+standard seule) + **LilyPond 2.26.0+ (Guile 3.0)** — installation **unique**,
+résolue automatiquement par `resoudre_lilypond()` : variable d'environnement
+optionnelle `LILYPOND_BIN` (binaire `lilypond` ou dossier, voire `bin/`), puis
+`PATH` (les versions `< 2.26` qui s'y trouvent sont ignorées au profit des
+replis), puis registre Frescobaldi
+(`HKCU\Software\frescobaldi\frescobaldi\lilypondinfo`) et emplacements
+d'installation standards Windows. Erreur explicite si aucune installation
+`>= 2.26` n'est trouvée. Aucun choix manuel multi-versions : plus d'option
+CLI `--lilypond`, plus de paramètre `lilypond_path`, plus de sélecteur
+**LilyPond** ni bouton « Parcourir… » dédié dans l'interface graphique.
+`convert-ly` (fourni avec l'installation 2.26.0) est résolu de pair par
+`resoudre_convert_ly()` et sert à la migration automatique des partitions
+anciennes (voir « Migration automatique `convert-ly` » ci-dessous).
+
+Validé N2 puis revalidé N1 : **216/216 tests**
+(`python -m pytest lilypond/tests/ -q` — 216 passed, 0 failed, 0 skipped,
+en ~170 s avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
+test réel Win32
+`PostMessageW(WM_DROPFILES)` pendant `mainloop()`, l'absence de sélecteur
+multi-versions dans la GUI, la barre d'état « LilyPond 2.26.0 » /
+« LilyPond 2.26.0 introuvable (compilation impossible) », la résolution
+`LILYPOND_BIN` / `PATH` (2.24 ignoré au profit des replis) / erreur explicite,
+et la migration `convert-ly` (copie de travail, inclusions récursives,
+heuristique sans `\version`, repli unique), ainsi que les +48 tests des
+règles par clef (`ClefFa` / `ClefSol`), de la tolérance d'espace avant
+l'octave (`do 4`) et de la colonne `clefGlyph` de `extract_events.ly`. Reste
+à valider manuellement par
+l'humain : l'interaction réelle à la souris dans l'Explorateur Windows
+(double-clic sur `lilycore_gui.bat` + glisser-déposer visuel). Par défaut le
+rapport affiche « Ornements : activés (18 note(s) ornée(s)) » ; avec
+`--no-ornements` : « Ornements : désactivés » et aucun exposant bas
+d'ornement dans le fichier généré.
+
+## Lancer l'interface graphique (usage simple)
+
+Double-cliquer sur **`lilycore_gui.bat`** — unique lanceur graphique : le
+`.bat` appelle directement `interface_paroles.py` via `pythonw` (repli
+`python`), donc sans fenêtre console au double-clic — ou y glisser-déposer
+des fichiers `.ly` / dossiers depuis l'Explorateur Windows (y compris des
+chemins avec espaces). Les chemins reçus en arguments de démarrage
+(`sys.argv[1:]`) pré-remplissent la fenêtre.
+
+Fenêtre graphique bureau 100 % bibliothèque standard Python 3.13
+(`tkinter` + `ttk`, thème natif Windows) :
+
+- **glisser-déposer natif Windows** : `GestionnaireDropWin32` —
+  `WM_DROPFILES` via `SetWindowSubclass` / `RemoveWindowSubclass` +
+  `DragAcceptFiles`, un fichier, plusieurs fichiers ou un dossier ; les
+  chemins déposés transitent par un `queue.Queue` lu par `root.after`, avec
+  **zéro appel `_tkinter` dans le callback Win32** ; repli silencieux hors
+  Windows ;
+- boutons « Ajouter des fichiers… », « Ajouter un dossier… », « Retirer »,
+  « Vider », et champ chemin (guillemets Windows « Copier en tant que chemin
+  d'accès » nettoyés) ;
+- tableau des partitions avec statut, cases d'options (« Inclure les
+  sous-dossiers », « Ornements baroques », « Notes d'agrément »,
+  « Inverser selon l'armure » — cochée par défaut, « Compiler en PDF »,
+   « Utiliser le cache »), sélecteur du fichier de règles avec bouton
+   « Ouvrir » (le seul bouton « Parcourir… » restant est celui des règles) ;
+- exécution asynchrone avec barre de progression et arrêt propre entre
+  fichiers, rapport détaillé sélectionnable par partition, boutons
+  « Ouvrir le PDF » / « Ouvrir le dossier » ;
+- barre d'état : « LilyPond 2.26.0 » (ou la version résolue) ou
+  « LilyPond 2.26.0 introuvable (compilation impossible) », plus l'état du
+  glisser-déposer.
+
+## Lancer en ligne de commande
+
+Depuis la racine du dépôt :
+
+```
+python lilypond/generer_paroles.py lilypond/docs/exemple/allemande.ly
+```
+
+**Mode lot (rétrocompatible)** : `partition` accepte un ou plusieurs
+fichiers `.ly` **ou dossiers** (`nargs="+"`), par ex.
+`python lilypond/generer_paroles.py lilypond/docs/exemple --recursif` ;
+`--recursif` parcourt les sous-dossiers. `--sortie` reste réservé au mode
+fichier unique (refusé en mode lot, code de sortie 2).
+`collecter_partitions(entrees, recursif=False)` nettoie les guillemets
+Windows, accepte les `.ly` (insensible à la casse), exclut automatiquement
+`*-lilycore.ly`, `extract_events.ly` et les sous-dossiers cachés
+(`.git`…), dédoublonne en préservant l'ordre et recense ignorés et erreurs ;
+en mode lot, le rapport se termine par un résumé du lot (succès / échec de
+compilation / erreur par partition, résultat global = pire code). API
+programmatique silencieuse : `traiter_fichier(...)` retourne un
+`ResultatExecution` (`executer(...)` y délègue à l'identique). Les appels
+`subprocess.run` à LilyPond passent `CREATE_NO_WINDOW` (pas de fenêtre
+console qui clignote sous `pythonw.exe`).
+
+Produit à côté de la source un **unique fichier mono-fichier**
+`<nom>-lilycore.ly` (par défaut ; surchargeable par `--sortie`) : copie de la
+source avec `\version "<version de LilyPond utilisée>"` en tête si la source
+n'en a pas (un `\version` existant est conservé tel quel) et le bloc
+`\lyricmode` des symboles inséré inline (aucun `\include`, aucune variable
+externe de paroles), branché sur la portée : `generer_lilycore()` insère
+`parolesAuto = \lyricmode { ... }` avant le `\score` **et** injecte
+`\new Lyrics { \parolesAuto }` dans le `\score` lorsque la variable n'y est
+pas encore référencée — entre les deux portées d'un
+`PianoStaff`/`GrandStaff` (juste avant le 2e `Staff`), sinon dans le
+premier bloc `<< ... >>` de portées, sinon en enveloppant une portée unique
+(`<< \new Staff ... \new Lyrics { \parolesAuto } >>`, en préservant
+`\layout`, `\midi`, `\header`). Un scanner lexical LilyPond ignore chaînes
+`"..."`, commentaires (`%...`, `%{...%}`), soufflets `\<`/`\>`, accents
+`->`/`^>`/`_>`, expressions Scheme `#(...)`, accords `<...>` et blocs
+`{...}` imbriqués ; l'opération est **idempotente** (vérifiée octet par octet
+au 2e passage : l'en-tête commenté « Généré automatiquement » est absorbé,
+aucun doublon de `\lyricmode` ni de `\new Lyrics`). Le PDF
+`<nom>-lilycore.pdf` est compilé en plus (et `.mid` si la source a un bloc
+`\midi`).
+
+La source `.ly` d'entrée n'est jamais écrasée (refus explicite). Le rapport
+console détaille : statistiques, état de l'inversion selon l'armure
+(« Inversion armure : activée/désactivée »), état des ornements
+(activés/désactivés,
+nombre de notes ornées, hauteurs auxiliaires des ornements), hauteurs sans
+symbole, collisions de symboles,
+entrées de `regles.txt` inutilisées, cas ambigus (unissons, grâces, doublons
+de hauteur — redéfinition ou enharmoniques), localisation des événements (`_localiser`, y compris « hors
+mesure » en cadence `\cadenzaOn`, sans division par zéro), avertissements
+LilyPond et état de la compilation. Les sections « Hauteurs sans symbole » et
+« Entrées de `regles.txt` jamais utilisées » tiennent compte de la clef active
+de chaque note (règle `ClefFa`/`ClefSol` ou générique) et les collisions de
+symboles sont calculées sur tous les espaces confondus.
+
+Options CLI réelles :
+
+| Option | Effet |
+|---|---|
+| `--regles FICHIER` | fichier de règles (défaut : `regles.txt` à côté du script) |
+| `--sortie F` | nom du fichier généré (défaut : `<nom>-lilycore.ly` à côté de la source) — **mode fichier unique uniquement** (refusé en mode lot, code 2) |
+| `--nom-variable NOM` | nom de la variable `\lyricmode` générée (défaut `parolesAuto`) |
+| `--agrements` / `--no-agrements` | notes d'agrément affichées en petit exposant bas (`\markup { \lower #0.4 \fontsize #-3 ... }`) vs masquées (`\grace { \skip <durée> }`, synchronisation conservée) — défaut : masquées |
+| `--ornements` / `--no-ornements` | applique les règles `ornement.<nom>` de `regles.txt` (voir ci-dessous) — défaut : activés |
+| `--inverser-armure` / `--no-inverser-armure` | échange, si l'armure comporte des altérations, le symbole de chaque hauteur altérée par l'armure avec celui de la hauteur naturelle/bécarre du même degré (voir « Inversion selon l'armure » ci-dessous) — défaut : activé |
+| `--no-compile` | génère le `.ly` sans compiler le PDF |
+| `--no-cache` | ignore le cache d'extraction (voir ci-dessous) |
+| `--recursif` | en mode lot sur un dossier : parcourir aussi les sous-dossiers (hors sous-dossiers cachés) |
+| `--max-attaques N` | ne génère que les N premières attaques (débogage) |
+
+Codes de sortie : `0` succès, `1` échec de compilation, `2` erreur (fichier
+introuvable, règles invalides, aucune installation **LilyPond 2.26.0+**
+détectée (`LILYPOND_BIN`, `PATH`, Frescobaldi, emplacements standards
+Windows), `--sortie` en mode lot, aucune partition éligible…). En mode
+lot, le code renvoyé est le pire des codes individuels.
+
+## Modifier `regles.txt` (format maison)
+
+Fichier texte UTF-8, une règle par ligne :
+
+- lignes vides ignorées ; commentaire = ligne commençant par `#` (après
+  espaces) — `#` **n'est pas** un commentaire en milieu de ligne, il peut donc
+  être un symbole ;
+- syntaxe `clé = valeur` (séparation sur le premier `=`) ; la valeur peut être
+  entourée de guillemets doubles pour préserver un espace littéral
+  (`do4 = " "` est conservée telle quelle) ;
+ - **valeur laissée vide après `=`** (`note =`) : la ligne est ignorée
+   proprement jusqu'à ce qu'elle soit complétée — la hauteur retombe
+   sur `repli` (`?note`) et est signalée dans le rapport
+   (« Hauteurs sans symbole ») ; la clé reste validée (`zorg4 =` → `ValueError`
+   explicite avec numéro de ligne) ;
+ - erreur de syntaxe explicite avec numéro de ligne ; toute clé qui n'est ni un
+   paramètre, ni un `ornement.<nom>`, ni une hauteur reconnue est rejetée comme
+   « hauteur illisible » (`ValueError` avec numéro de ligne).
+
+**Clés de hauteur** (une par hauteur chromatique) : notation scientifique
+française `do4`, `ré#3`, `sib2`, `fa#4`… (`do4` = MIDI 60 = `c'` LilyPond) ou,
+en notation LilyPond, `c'`, `cis''`, `bes,`, `a,,` ; un **espace optionnel**
+est accepté entre le nom (et son altération) et l'octave (`do 4`, `sib 3`
+valent `do4`, `sib3`). `regles.txt` embarque une
+**liste chromatique continue `la1` (MIDI 33) → `do6` (MIDI 84), soit 52
+demi-tons, tous complétés** (chacune des 52 lignes `la1..do6` porte un
+symbole). **Doublons de hauteur** (clé identique redéfinie, ou deux clés
+enharmoniques désignant le même demi-ton MIDI, ex. `do#3` / `réb3`) : une
+seule notation est conservée par hauteur MIDI — la **dernière définition non
+vide** l'emporte (comportement standard d'un dictionnaire Python) — et le
+doublon est signalé dans le rapport (« Cas ambigus » : « doublon de hauteur :
+… »). Une ligne laissée vide après `=` (`ré2 =`) est ignorée **sans écraser**
+une définition précédente. Les collisions de symboles sont calculées sur les
+valeurs finales. Une hauteur absente de `regles.txt` —
+ou laissée vide — apparaît dans le rapport (« Hauteurs sans symbole ») et est
+rendue via `repli`. Les replis et le rapport affichent les **vraies
+altérations** (`?bes'`, `?fis`, `sib4`, `fa#3`, `sol#4`…) : l'altération
+`ly:pitch-alteration` (exprimée en tons) est convertie en demi-tons
+(`alt * 2`) avant rendu.
+
+**Règles par clef** (facultatives) : syntaxe `ClefFa <hauteur> = <valeur>` et
+`ClefSol <hauteur> = <valeur>` — préfixe insensible à la casse, espace
+optionnel avant l'octave accepté comme pour les hauteurs génériques
+(`ClefFa do 4 = x`). La clef active de chaque note est extraite de LilyPond
+(glyphe `clefGlyph`, 15e colonne du TSV de `extract_events.ly` : `clefs.G` et
+variantes → `sol`, `clefs.F` → `fa`, toute autre clef — clef d'ut, percussion,
+tablature — ou clef absente → `""`). À la résolution, la règle de la clef
+active est **prioritaire** sur la règle générique de même hauteur ; une note
+en clef d'ut ou indéterminée n'utilise que la règle générique. Les espaces
+générique / `ClefFa` / `ClefSol` sont **indépendants** : une même hauteur
+peut y porter des symboles distincts sans conflit, et un doublon n'est
+signalé qu'à l'intérieur d'un même espace (dernière valeur non vide
+conservée). Une valeur vide après `=` est validée puis ignorée sans écraser
+la définition précédente ; un préfixe de clef inconnu ou incomplet est rejeté
+par `ValueError` avec numéro de ligne. Compatible avec
+`--inverser-armure`, les ornements baroques (`note_decalee` conserve la
+clef) et les notes d'agrément.
+
+**Ornements baroques** (extensibles : une ligne par ornement) : syntaxe
+`ornement.<nom> = <principal> | <suite>` (casse insensible). `<nom>` est le
+nom de l'articulation LilyPond remontée par l'extracteur (`trill` pour un
+`\trill` ou un début de trille étendue, `prall`, `mordent`, `turn`… ;
+articulations portées par les accords comprises). `<principal>` et chaque
+élément de `<suite>` sont des **degrés diatoniques relatifs signés** par
+rapport à la note écrite (`0` = la note elle-même, `+1` = degré supérieur,
+`-1` = degré inférieur, `+2`, `-2`…). La note ornée voit son symbole remplacé
+par celui de la hauteur `principal` et la `suite` est rendue en petit exposant
+bas (`\lower #0.4 \fontsize #-3 ...`). Le rendu (`formater_groupe`) n'émet un
+`\markup \concat { ... }` que lorsqu'au moins un ornement du groupe porte une
+`suite` en exposant bas ; sinon la syllabe reste une chaîne simple citée
+(ex. `"(j-)"`, `"-"`). La résolution est diatonique selon
+l'**armure active** (`keyAlterations`, extraite par voix) et les
+**accidentelles déjà vues dans la même mesure** (prioritaires sur l'armure),
+avec un garde-fou qui ajuste d'un demi-ton si le décalage ne monte/descend
+pas réellement (pas d'unisson). Une **valeur vide après `=` ignore
+l'ornement** (`ornement.turn =`). Testé dans `regles.txt` avec
+`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0` et
+**`ornement.mordent = 0 | -1 0`** (pincé baroque : la note écrite reste en
+principal, puis la note inférieure diatonique — résolue selon l'armure
+active et les accidentelles déjà vues dans la même mesure — et le retour
+à la note écrite sont rendus en exposant bas). Le rapport
+compte les notes ornées, et les hauteurs auxiliaires des ornements entrent
+dans « Hauteurs sans symbole » et « Entrées de `regles.txt` jamais utilisées ».
+
+**Paramètres de présentation** (jamais codés en dur dans le script) :
+
+| Clé | Valeurs | Rôle |
+|---|---|---|
+| `groupe_debut` / `groupe_fin` | ex. `(` / `)` | délimiteurs d'un accord (plus d'une hauteur à l'attaque) |
+| `ordre_groupe` | `grave_aigu` ou `aigu_grave` | ordre des symboles dans le groupe |
+| `repli` | ex. `?{note}` | rendu d'une hauteur sans symbole ; `{note}` = nom LilyPond, `{sci}` = nom scientifique |
+
+Exemple : `la3 = é`, `fa3 = ⥣`, `fa5 = ⥥`. Ne pas éditer à la main le fichier
+généré : modifier `regles.txt` puis relancer le script.
+
+**Boucle courte avec cache** : l'extraction LilyPond (lente, via
+`extract_events.ly`) est mise en cache dans
+`%TEMP%\lilycore_paroles_cache\<sha256>.tsv`, clé = contenu de la source
+migrée + contenu de `extract_events.ly` + version LilyPond utilisée (et
+contenu des `\include` locaux non inlinés). Modifier la partition, l'extracteur
+ou la version de LilyPond invalide le cache automatiquement ; `--no-cache`
+force une ré-extraction.
+
+## Inversion des symboles selon l'armure (activée par défaut)
+
+Dès que l'armure comporte au moins une altération (`key_alts` non vide), pour
+chaque degré altéré à la clé, le symbole de la hauteur altérée par l'armure
+et celui de la hauteur naturelle/bécarre du même degré sont échangés, toutes
+octaves confondues (ex. en Ré mineur `6:-1/2` : `la#3`/`sib3` → `b` et
+`si3` bécarre → `⥤` ; en Do majeur, c'est l'inverse). L'adaptation est
+dynamique en cas de changement d'armure en cours de morceau et s'applique
+aussi aux ornements et notes d'agrément ; pour les armures à 6–7 altérations,
+la composition dans l'ordre canonique des dièses/bémols reste une bijection
+sans collision. Activée par défaut partout : API Python
+(`inverser_armure: bool = True` dans `formater_groupe`,
+`construire_evenements`, `construire_rapport`, `traiter_fichier`,
+`executer` ; helper `midi_symbole_armure(midi, key_alts)`), CLI
+(`--inverser-armure` / `--no-inverser-armure`, transmis en mode mono-fichier
+et en mode lot) et GUI (case « Inverser selon l'armure » cochée par défaut).
+Le rapport affiche « Inversion armure : activée/désactivée » et les sections
+« Hauteurs sans symbole » / « Entrées de `regles.txt` jamais utilisées »
+suivent le MIDI effectif.
+
+## Règles par clef (`ClefFa` / `ClefSol`)
+
+L'extracteur `extract_events.ly` ajoute en **15e colonne** du TSV `NOTE` le
+**glyphe de clef actif** (`extract-clef-glyph` : propriété `clefGlyph` lue
+sur le contexte `Staff` parent, repli sur le contexte courant ; chaîne vide si
+indisponible). Le parseur Python reste **rétrocompatible** avec les TSV à 12,
+13 ou 14 colonnes, et le contenu de l'extracteur entre dans la clé SHA-256 du
+cache d'extraction (invalidation automatique en cas de modification). La clef
+est suivie **en cours de portée** : changements de clef en milieu de mesure
+et passages `\change Staff`. `generer_paroles.py` normalise le glyphe
+(`normaliser_clef_glyph`) en `Note.clef` : `"sol"` pour `clefs.G` et variantes
+(`clefs.GG`, `clefs.tenorG`, suffixes `.g`/`.g1`/`.g2`…), `"fa"` pour
+`clefs.F`, `""` pour toute autre clef (clef d'ut `clefs.C`, percussion,
+tablature) ou clef absente. La résolution du symbole (`_resoudre_symbole`)
+donne la priorité à la règle `ClefFa`/`ClefSol` de la clef active sur la
+règle générique ; voir « Modifier `regles.txt` » pour la syntaxe des lignes.
+
+## Installation unique LilyPond 2.26.0+ (Guile 3.0)
+
+- **Résolution automatique unique** (`resoudre_lilypond()`, mise en cache) :
+  1. variable d'environnement `LILYPOND_BIN` (chemin vers le binaire
+     `lilypond[.exe]`, un dossier, ou un dossier `bin/`) — erreur explicite si
+     introuvable, inutilisable ou version `< 2.26` ;
+  2. `PATH` — seules les versions `>= 2.26.0` sont retenues, une version
+     ancienne (ex. 2.24.4) est ignorée au profit des replis ;
+  3. registre Frescobaldi
+     (`HKCU\Software\frescobaldi\frescobaldi\lilypondinfo`) et emplacements
+     d'installation standards Windows (Frescobaldi, WinGet, Program Files).
+  Erreur explicite si aucune installation `>= 2.26` n'est trouvée, avec le
+  détail des versions trop anciennes rencontrées.
+- **`convert-ly` associé** (`resoudre_convert_ly()`) : priorité au script
+  Python embarqué (`convert-ly.py` avec le `python.exe` du même dossier), puis
+  aux lanceurs natifs (`convert-ly.exe/.bat/.cmd`), puis au `convert-ly` du
+  `PATH` ; erreur explicite si introuvable.
+- **Interface graphique** : plus de sélecteur LilyPond ; la barre d'état
+  affiche « LilyPond 2.26.0 » (ou la version résolue) ou « LilyPond 2.26.0
+  introuvable (compilation impossible) ».
+- **CLI** : plus d'option `--lilypond` ; si LilyPond 2.26.0 refuse la partition
+  comme trop récente, le diagnostic est explicite (« Programme plus qu'obsolète
+  » / « Program too old », version utilisée, version requise) et invite à
+  ramener le `\version` de la partition à 2.26.0.
+
+## Migration automatique `convert-ly` (en amont, copie de travail uniquement)
+
+Toute partition est migrée vers LilyPond 2.26.0 **en copie de travail** :
+la source `.ly` et les fichiers `.ily` inclus sur disque ne sont jamais
+modifiés.
+
+- Partitions déjà `>= 2.26.0` : aucune conversion lancée (le rapport affiche
+  « Migration : déjà 2.26.0 (aucune conversion) »).
+- Partitions `< 2.26.0` avec `\version` : migrées automatiquement par
+  `convert-ly --from=<version>` avant l'extraction et la génération du
+  `-lilycore.ly`.
+- Partitions sans `\version` : heuristique prudente de détection de syntaxe
+  pré-2.18 / pré-2.26 (en particulier, un `\relative { ... }` nu de 2.18+ est
+  préservé sans insertion destructive de `c'`) ; si l'extraction initiale
+  échoue malgré tout, un **repli automatique unique** relance la migration
+  via `convert-ly` avec une version de départ conservatrice (2.14.0, ou 2.18.0
+  si `\relative` nu détecté).
+- Partitions multi-fichiers `\include` : résolution **récursive** des
+  inclusions locales (fichier courant puis racine ; commentaires ignorés ;
+  inclusions natives LilyPond type `italiano.ly` non résolues localement =
+  ignorées ; garde contre les cycles). Les fichiers inclus sans `\version`
+  héritent de la version du parent. Les inclusions modifiées par `convert-ly`
+  sont **inlinées** dans le `-lilycore.ly` (les `.ily` d'origine restent
+  intacts) afin que le résultat compile tel quel sous 2.26.0 / Frescobaldi.
+- Avertissements `Not smart enough to convert` et conversions partielles
+  (`FatalConversionError`, `[PARTIELLE]`) : **non bloquants** tant que
+  LilyPond 2.26.0 compile ; ils sont filtrés du bruit de progression, rapportés
+  dans la ligne `Migration : …` du rapport et dans une section
+  `--- Avertissements convert-ly ---`, et préfixés au message d'erreur si
+  LilyPond échoue ensuite (« Diagnostic de migration (convert-ly) : … »).
+
+## Robustesse musique baroque (validée N2)
+
+- Signatures variées gérées : `3/8`, `6/8`, `2/2`, `3/2`, `5/4` ; mesures
+  irrégulières ; `\cadenzaOn` / `\cadenzaOff` (la localisation retombe sur
+  « hors mesure » sans division par zéro).
+- Unissons simultanés entre les deux mains : une seule attaque, tenue
+  jusqu'au relâchement de la plus longue des deux mains.
+- Ornements baroques extraits par voix (`step-notes`/`step-arts` isolés par
+  contexte `Voice`, jamais mélangés entre voix) : `articulation-event`,
+  début de trille étendue (`trill-span-event` START → `trill`), articulations
+  portées par les notes d'accord, et armure active (`keyAlterations`)
+  transmise pour la résolution diatonique (`note_decalee`).
+- Un `|` exactement sur chaque barre de mesure de la source.
+- Partitions sans bloc `\lyricmode` (ex. `sad paven.ly` issu de
+  `musicxml2ly`, `prelude2.ly`, `prelude8.ly`, `GrandStaff`, portée unique) :
+  `\new Lyrics { \parolesAuto }` injecté dans le `\score` selon les règles de
+  placement décrites plus haut ; idempotence vérifiée octet par octet
+  (SHA-256 identique au 2e passage, `allemande.ly` conserve son `\new Lyrics`
+  unique).
+
+## Utiliser le résultat dans Frescobaldi
+
+Ouvrir `lilypond/docs/exemple/allemande-lilycore.ly` dans Frescobaldi et lancer
+la compilation usuelle (le PDF `allemande-lilycore.pdf` est aussi produit
+directement par le script) : les symboles apparaissent entre les deux portées
+du `PianoStaff`, alignés sur les attaques de la main droite. Pour une autre
+partition, lancer le script sur son `.ly` puis ouvrir le `<nom>-lilycore.ly`
+généré.
+
+## Fichiers du scope
+
+- `generer_paroles.py` : outil CLI (extraction, règles, génération, compile ;
+  mono-fichier et lot, `collecter_partitions`, `traiter_fichier`) + résolution
+  unique de LilyPond 2.26.0+ (`BinaireLilyPond`, `resoudre_lilypond`,
+  `resoudre_convert_ly`, variable `LILYPOND_BIN` ; plus d'option
+  `--lilypond`) + migration automatique `convert-ly` en copie de travail
+  (`migrer_partition`, `ResultatMigration`, inclusions `\include` récursives,
+  heuristique de version sans `\version`, repli unique) +
+  injection idempotente de `\new Lyrics { \parolesAuto }` dans le `\score`
+  (placement : entre les portées d'un `PianoStaff`/`GrandStaff`, premier
+  bloc `<< ... >>`, ou enveloppement d'une portée unique) + option
+  `inverser_armure` (défaut activé ; `--inverser-armure` /
+  `--no-inverser-armure`, `midi_symbole_armure`).
+- `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
+  `GestionnaireDropWin32` : `WM_DROPFILES` via `SetWindowSubclass` + file
+  `queue.Queue` lue par `root.after`, zéro appel `_tkinter` dans le callback
+  Win32) : glisser-déposer de fichiers/dossiers, mode lot, options, rapport
+  détaillé, ouverture du PDF/dossier ; barre d'état « LilyPond 2.26.0 » /
+  « introuvable (compilation impossible) » — aucun sélecteur LilyPond.
+- `lilycore_gui.bat` : unique lanceur graphique Windows (double-clic sans
+  console, ou glisser-déposer de fichiers/dossiers sur l'icône, chemins avec
+  espaces acceptés) : appelle `interface_paroles.py` via `pythonw`, repli
+  `python`.
+ - `extract_events.ly` : extracteur LilyPond des événements musicaux,
+   cible exclusive LilyPond 2.26.0+ / Guile 3.0 (plus de compatibilité
+   2.24 / Guile 2.2 : `ly:duration->number` renvoie un rationnel exact,
+   `timeSignature` lu comme paire (num . den), `measureLength` rationnel ;
+   lecture défensive des propriétés de Timing avec gardes `ly:moment?`,
+   résolution unique des liaisons au `finalize` de `extract-score-engraver`) ;
+   par voix : `step-notes`/`step-arts` isolés par
+   `Voice`, `articulation-event`, `trill-span-event` START → `trill`,
+    articulations d'accords, `keyAlterations`, et glyphe de clef actif
+    (`clefGlyph` en 15e colonne TSV de `NOTE`, lu sur le `Staff` parent avec
+    repli sur le contexte ; rétrocompatible 12/13/14 colonnes).
+ - `regles.txt` : liste chromatique `la1..do6` (52 demi-tons, tous complétés)
+   + paramètres de présentation + règles `ornement.<nom>`
+   (`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0`,
+   `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
+   `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
+   accepté : `do 4`).
+  - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
+    216 tests `pytest` au total, validés N1 216/216 via
+    `python -m pytest lilypond/tests/ -q` (216 passed, 0 failed, 0 skipped,
+    en ~170 s avec LilyPond 2.26.0 réel), incluant le test réel Win32
+    `PostMessageW(WM_DROPFILES)` pendant
+    `mainloop()` (relancé 3× sans crash), les tests réels de migration
+    `convert-ly` (Froberger 2.16, partitions anciennes synthétiques, sources
+    sans `\version`, `Not smart enough to convert` non bloquant) et les +48
+    tests des règles par clef (parse `ClefFa`/`ClefSol`, espaces indépendants,
+    priorité sur le générique, clef d'ut, `do 4`, colonne `clefGlyph`,
+    `\change Staff`, rapport par clef).
+- `docs/exemple/allemande.ly` + `allemande-lilycore.ly` (+ PDF) : exemple de
+  référence. `docs/exemple/allemande.pdf` reste suivi malgré le `.gitignore`.
+- `.gitignore` : ignore `*.pdf`, `*.mid`, `*.midi`, `*.ps`, `__pycache__/`,
+  `*.py[cod]`, `.pytest_cache/` (avec `!docs/exemple/allemande.pdf` conservé).
+- `TODO.md` : évolutions reportées pour les prochaines itérations.
+
+## Limites connues (contournement exploratoire validé par l'humain)
+
+- `regles.txt` est **autonome par hauteur** : contournement exploratoire
+  validé par l'humain de la lecture du contrat cible `bridge/` (table
+  `0..45 ↔ 1..84`) + `clavicore/firmware/clavier/src/keymap.c` ; la table
+  géométrique et le keymap musical ne sont pas encore lus automatiquement
+  (point 1 de `TODO.md`).
+- Le rapport console localise les événements en supposant 4 temps par ronde
+  (affichage du 1er emplacement uniquement ; sans impact sur les paroles ni
+  les durées).
+ - Une source sans `\version` est migrée par une heuristique prudente
+   (motifs pré-2.18 / pré-2.26 → version de départ estimée 2.14.0 ou
+   2.18.0, sans jamais appliquer de règle destructive par défaut ; un
+   `\relative { ... }` nu est préservée) ; si l'extraction échoue, un repli
+   unique re-tente `convert-ly` avec une version de départ conservatrice
+   (2.18.0 si `\relative` nu, 2.14.0 sinon). Les blocs Scheme anciens non
+   convertibles automatiquement (`Not smart enough to convert …`, conversion
+   marquée `[PARTIELLE]`) sont signalés dans le rapport et dans les
+   diagnostics d'erreur, sans bloquer le traitement.
+- Le PDF généré peut occuper plus de pages que la source à cause de la densité
+  horizontale des paroles sur toute la pièce.

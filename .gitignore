@@ -1,0 +1,11 @@
+# Sorties générées LilyPond (le PDF de référence reste suivi)
+*.pdf
+!docs/exemple/allemande.pdf
+*.mid
+*.midi
+*.ps
+
+# Python / tests
+__pycache__/
+*.py[cod]
+.pytest_cache/

@@ -1,0 +1,10 @@
+%% Translation of GIT committish: b1311a5694133c9694e180cdbdc693614334d61d
+  texidocfr = "
+Par défaut, les @emph{markups} n'apparaissent pas dans une tablature.
+
+Il suffit, pour les voir apparaître, de rétablir la propriété
+@code{stencil} de l'objet @code{TextScript} dans le contexte
+@code{TabStaff}.
+"
+
+  doctitlefr = "Ajout de @emph{markups} à une tablature"

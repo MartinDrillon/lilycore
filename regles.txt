@@ -1,0 +1,112 @@
+# Règles de génération des paroles \lyricmode — prototype @lilypond
+#
+# Format maison :
+#   - lignes vides ignorées ;
+#   - commentaires : ligne commençant par # (après espaces) ;
+#   - syntaxe     : clé = valeur (séparation sur le premier =) ;
+#   - une ligne de hauteur laissée vide après = (ex. « do4 = ») est ignorée
+#     jusqu'à ce qu'elle soit complétée : aucun symbole, repli ?{note} utilisé ;
+#   - la valeur peut être entourée de guillemets doubles pour un espace littéral ;
+#   - # n'est PAS un commentaire en milieu de ligne : il peut être un symbole.
+#
+# Les hauteurs s'écrivent en notation scientifique française :
+#   do4 = MIDI 60 = c' LilyPond ; la3 = MIDI 57 = a ; la2 = MIDI 45 = a, ; la1 = MIDI 33 = a,,
+# Les enharmoniques (do#3 / réb3) désignent la même ligne chromatique ; les
+# bémols (sib, réb, …) sont équivalents aux dièses (la#, do#, …).
+# Si une même hauteur (clé identique ou enharmonique) est définie plusieurs
+# fois, seule la dernière définition non vide est conservée (comportement d'un
+# dictionnaire Python) et le doublon est signalé dans le rapport.
+#
+# Règles par clef (facultatives), prioritaires sur la règle générique :
+#   ClefFa <hauteur> = <valeur>   notes lues en clef de fa ;
+#   ClefSol <hauteur> = <valeur>  notes lues en clef de sol.
+# Le préfixe est insensible à la casse (cleffa / clefsol) et la hauteur
+# accepte un espace avant l'octave (do 4, sib 3). La clef active est extraite
+# de LilyPond (glyphe clefs.G / clefs.F) ; une clef d'ut ou indéterminée
+# n'utilise que la règle générique. Les espaces générique / ClefFa / ClefSol
+# sont indépendants : une même hauteur peut y porter des symboles distincts,
+# et un doublon n'est signalé qu'à l'intérieur d'un même espace.
+
+# ---------------------------------------------------------------------------
+# Paramètres de présentation (obligatoires, jamais codés en dur)
+# ---------------------------------------------------------------------------
+groupe_debut = (
+groupe_fin   = )
+ordre_groupe = grave_aigu
+repli        = ?{note}
+
+# ---------------------------------------------------------------------------
+# Ornements baroques (extensible : une ligne par ornement LilyPond) :
+#   ornement.<nom> = <principal> | <suite en exposant bas>
+# Degrés diatoniques relatifs à la note écrite :
+#   0 = note écrite, +1 = degré supérieur, -1 = degré inférieur (+2, -2, …)
+# Exemple baroque : do avec trille -> ré en principal, do-ré-do en exposant bas.
+# Laisser vide après = (ou commenter) pour ignorer l'ornement.
+# ---------------------------------------------------------------------------
+ornement.trill = +1 | 0 +1 0
+ornement.prall = +1 | 0 +1 0
+
+# ---------------------------------------------------------------------------
+# Liste chromatique continue la1 (MIDI 33) → do6 (MIDI 84).
+# Compléter les lignes vides après = ; une ligne vide est ignorée et affiche
+# le repli ?{note} dans le rapport « Hauteurs sans symbole ».
+# ---------------------------------------------------------------------------
+
+la1   = ⥢
+la#1  = 1
+si1   = ↼
+
+do2   = e
+do#2  = 2
+ré2   = i
+ré#2  = ê
+mi2   = a
+fa2   = u
+fa#2  = 3
+sol2  = o
+sol#2 = w
+la2   = ⥔
+la#2  = 4
+si2   = i
+
+do3   = a
+do#3  = j
+ré3   = u
+ré#3  = ,
+mi3   = o
+fa3   = ⥣
+fa#3  = 5
+sol3  = .
+sol#3 = ?
+la3   = é
+la#3  = ⥤
+si3   = b
+
+ClefSol do4   = ⥎
+ClefFa do4    = à
+do#4  = ↹
+ré4   = d
+ré#4  = ’
+mi4   = h
+fa4   = c
+fa#4  = 6
+sol4  = z
+sol#4 = ƒ
+la4   = ⥙
+la#4  = ⇁
+si4   = t
+
+do5   = s
+do#5  = g
+ré5   = n
+ré#5  = f
+mi5   = r
+fa5   = ⥥
+fa#5  = 8
+sol5  = v
+sol#5 = k
+la5   = l
+la#5  = ç
+si5   = m
+
+do6   = x

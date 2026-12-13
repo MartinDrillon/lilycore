@@ -1,0 +1,11 @@
+%% Translation of GIT committish: b1311a5694133c9694e180cdbdc693614334d61d
+  texidocfr = "
+Il est normalement impensable qu'un saut de ligne tombe au milieu d'une
+ligature. LilyPond le permet néanmoins en activant la propriété
+@code{Beam.breakable}.
+
+Cette propriété n'affecte pas les sauts manuels insérés par les
+commandes comme @code{\\break}.
+"
+
+  doctitlefr = "Ligature au moment d'un saut de ligne"

@@ -1,0 +1,269 @@
+@c -*- coding: utf-8; mode: texinfo; documentlanguage: de -*-
+
+@ignore
+    Translation of GIT committish: e5a609e373eae846857f9a6d70a402a3d42b7d94
+
+    When revising a translation, copy the HEAD committish of the
+    version that you are working on.  For details, see the Contributors'
+    Guide, node Updating translation committishes..
+@end ignore
+
+@c \version "2.19.16"
+
+@c Translators: Till Paala
+
+
+@c TODO: add tablature.
+
+@node Cheat sheet
+@appendix Befehlsübersicht
+
+
+@multitable @columnfractions .35 .3 .35
+
+@item @b{Syntax}
+@tab @b{Erklärung}
+@tab @b{Beispiel}
+
+@item @code{1 2 8 16}
+@tab Tondauern
+@tab
+@lilypond[inline,relative=2,notime]
+c1 c2 c8 c16
+@end lilypond
+
+@item @code{c4. c4..}
+@tab Punktierung
+@tab
+@lilypond[inline,relative=2,notime]
+c4. c4..
+@end lilypond
+
+@item @code{c d e f g a b }
+@tab Tonleiter
+@tab
+@lilypond[inline,relative=1,notime]
+c d e f g a b
+@end lilypond
+
+@item @code{fis bes}
+@tab Vorzeichen
+@tab
+@lilypond[inline,relative=1,notime]
+fis bes
+@end lilypond
+
+@item @code{\clef treble \clef bass }
+@tab Notenschlüssel
+@tab
+@lilypond[inline,relative=1,notime]
+\clef treble
+s4_" "
+\clef bass
+s4_" "
+@end lilypond
+
+@item @code{\time 3/4 \time 4/4 }
+@tab Taktangaben
+@tab
+@lilypond[inline,relative=1]
+\omit Score.Clef
+\time 3/4
+s4_" "
+\time 4/4
+s16_" "
+@end lilypond
+
+
+@item @code{r4 r8}
+@tab Pause
+@tab
+@lilypond[inline,relative=2,notime]
+r4 r8
+@end lilypond
+
+@item @code{d ~ d}
+@tab Bindebogen
+@tab
+@lilypond[inline,relative=2,notime]
+d ~ d
+@end lilypond
+
+@item @code{\key es \major }
+@tab Tonart
+@tab
+@lilypond[inline,notime,relative=1]
+\clef treble
+\key es \major
+\hideNotes
+c128
+@end lilypond
+
+@item @var{note}@code{'}
+@tab Oktavierung
+@tab
+@lilypond[inline,relative=2,notime]
+a a'
+@end lilypond
+
+@item @var{note}@code{,}
+@tab Oktavierung nach unten
+@tab
+@lilypond[inline,relative=2,notime]
+c c,
+@end lilypond
+
+
+@item @code{c( d e)}
+@tab Legatobogen
+@tab
+@lilypond[inline,relative=2,notime]
+c( d e)
+@end lilypond
+
+
+@item @code{c\( c( d) e\)}
+@tab Phrasierungsbogen
+@tab
+@lilypond[inline,relative=2,notime]
+c\( c( d) e\)
+@end lilypond
+
+
+@item @code{a8[ b]}
+@tab Balken
+@tab
+@lilypond[inline,relative=2,notime]
+a8-[ b-]
+@end lilypond
+
+
+@item @code{<< \new Staff @dots{} >>}
+@tab mehr Notensysteme
+@tab
+@lilypond[inline,relative=1]
+\omit Timing.TimeSignature
+<<
+  \new Staff c1
+  \new Staff c1
+>>
+@end lilypond
+
+
+@item @code{c-> c-.}
+@tab Artikulationszeichen
+@tab
+@lilypond[inline,relative=2,notime]
+c-> c-.
+@end lilypond
+
+
+@item @code{c2\mf c\sfz}
+@tab Dynamik
+@tab
+@lilypond[inline,relative=2]
+\omit Timing.TimeSignature
+c2\mf c\sfz
+@end lilypond
+
+
+@item @code{a\< a a\!}
+@tab Crescendo
+@tab
+@lilypond[inline,relative=2,notime]
+a\< a a\!
+@end lilypond
+
+@item @code{a\> a a\!}
+@tab Decrescendo
+@tab
+@lilypond[inline,relative=2,notime]
+a\> a a\!
+@end lilypond
+
+
+@item @code{< >}
+@tab Noten im Akkord
+@tab
+@lilypond[inline,relative=2,notime]
+<c e>
+@end lilypond
+
+
+@item @code{\partial 8}
+@tab Auftakt
+@tab
+@lilypond[inline,relative=2]
+\partial 8
+f8 c2 d e
+@end lilypond
+
+
+@item @code{\tuplet 3/2 @{f g a@}}
+@tab Triolen
+@tab
+@lilypond[inline,relative=1]
+\omit Timing.TimeSignature
+\tuplet 3/2 { f8 g a }
+@end lilypond
+
+
+@item @code{\grace}
+@tab Verzierungen
+@tab
+@lilypond[inline,relative=2,notime]
+\context Voice { \grace b16 c4 }
+@end lilypond
+
+@item @code{\lyricmode @{ twinkle @}}
+@tab Texteingabe
+@tab
+twinkle
+
+
+@item @code{\new Lyrics}
+@tab Gesangstext
+@tab
+@lilypond[inline,relative=1,notime]
+\new Lyrics \lyricmode { twinkle }
+@end lilypond
+
+@item @code{twin -- kle}
+@tab Gesangstext-Trennstrich
+@tab
+@lilypond[inline,relative=2]
+\omit Timing.TimeSignature
+<<
+   { g'1 g }
+  \new Lyrics \lyricsto "" { twin -- kle }
+>>
+@end lilypond
+
+@item @code{\chordmode @{ c:dim f:maj7 @}}
+@tab Akkorde
+@tab
+@lilypond[inline,relative=2,notime]
+\chordmode { c:dim f:maj7 }
+@end lilypond
+
+@item @code{\new ChordNames}
+@tab Akkordsymbole drucken
+@tab
+@lilypond[inline,relative=2,notime]
+\chords { c:dim f:maj7 }
+@end lilypond
+
+@item @code{<<@{e f@} \\ @{c d@}>>}
+@tab Mehrstimmigkeit
+@tab
+@lilypond[inline,relative=2,notime]
+\context Staff <<{e f} \\ {c d}>>
+@end lilypond
+
+
+@item @code{s4 s8 s16}
+@tab unsichtbare Pausen
+@tab
+
+@end multitable
+

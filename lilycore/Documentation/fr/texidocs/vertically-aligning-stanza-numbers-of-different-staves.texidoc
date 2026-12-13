@@ -1,0 +1,9 @@
+%% Translation of GIT committish: b1311a5694133c9694e180cdbdc693614334d61d
+  texidocfr = "
+Il peut arriver que les numéros de couplet ne s'alignent pas
+verticalement s'ils sont attachés à différentes portées. Une adaptation
+de la propriété @code{self-alignment-X} de l'objet graphique
+@code{LyricText} permet d'y remédier.
+"
+
+  doctitlefr = "Alignement vertical des numéros de couplet sur différentes portées"

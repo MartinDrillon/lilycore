@@ -1,0 +1,3884 @@
+"""Tests du prototype de génération de paroles LilyPond (@lilypond).
+
+Exécution : ``pytest lilypond/tests/test_generer_paroles.py``
+"""
+
+from __future__ import annotations
+
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+import pytest
+
+RACINE_LILY = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RACINE_LILY))
+
+import generer_paroles as gp  # noqa: E402
+
+ALLEMANDE = RACINE_LILY / "docs" / "exemple" / "allemande.ly"
+PRELUDE8 = RACINE_LILY / "docs" / "exemple" / "prelude8.ly"
+FROBERGER = (
+    RACINE_LILY
+    / "docs"
+    / "exemple"
+    / "Johann-Jakob-Froberger-1616-1667-Suite-VII-in-E-minor.ly"
+)
+REGLES = RACINE_LILY / "regles.txt"
+
+try:  # Détection réelle de l'unique LilyPond 2.26.0+ (cache module).
+    gp.resoudre_lilypond()
+    LILYPOND_DISPO = True
+except RuntimeError:
+    LILYPOND_DISPO = False
+
+besoin_lilypond = pytest.mark.skipif(
+    not LILYPOND_DISPO,
+    reason="binaire lilypond 2.26.0+ absent : extraction/compilation non exécutées",
+)
+
+
+
+# ---------------------------------------------------------------------------
+# Fabriques
+# ---------------------------------------------------------------------------
+
+
+def note(
+    midi: int,
+    notename: int,
+    octave: int,
+    alteration: Fraction = Fraction(0),
+    voice: str = "v",
+    staff: str = "s",
+    moment: Fraction = Fraction(0),
+    duree: Fraction = Fraction(1, 16),
+    tied: bool = False,
+    grace: Fraction = Fraction(0),
+    clef: str = "",
+) -> gp.Note:
+    return gp.Note(
+        moment=moment,
+        grace=grace,
+        bar_num=1,
+        measure_pos=moment,
+        voice=voice,
+        staff=staff,
+        octave=octave,
+        notename=notename,
+        alteration=alteration,
+        midi=midi,
+        duree=duree,
+        tied=tied,
+        son_duree=duree,
+        clef=clef,
+    )
+
+
+def note_avec_armure(
+    midi: int,
+    notename: int,
+    octave: int,
+    alteration: Fraction = Fraction(0),
+    key_alts: dict[int, Fraction] | None = None,
+) -> gp.Note:
+    n = note(midi, notename, octave, alteration)
+    n.key_alts = dict(key_alts or {})
+    return n
+
+
+def valeur_lilypond(texte: str) -> Fraction:
+    """Reconstruit la valeur d'une durée LilyPond produite par formater_duree."""
+
+    if "*" in texte:
+        base, multiplicateur = texte.split("*", 1)
+        valeur = Fraction(1, int(base))
+        if "/" in multiplicateur:
+            num, den = multiplicateur.split("/", 1)
+            valeur *= Fraction(int(num), int(den))
+        else:
+            valeur *= int(multiplicateur)
+        return valeur
+    base = texte.rstrip(".")
+    points = len(texte) - len(base)
+    return Fraction(1, int(base)) * (2 - Fraction(1, 2**points))
+
+
+@pytest.fixture(scope="session")
+def regles_reference() -> gp.Regles:
+    return gp.charger_regles(REGLES)
+
+
+@pytest.fixture(scope="session")
+def extraction_reference() -> gp.Extraction:
+    if not LILYPOND_DISPO:
+        pytest.skip("binaire lilypond absent")
+    return gp.extraire_evenements(ALLEMANDE, use_cache=True)
+
+
+# ---------------------------------------------------------------------------
+# 1. Parsing de regles.txt
+# ---------------------------------------------------------------------------
+
+
+def test_charger_regles_parametres_et_symboles(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(
+        "\n".join(
+            [
+                "# commentaire ignoré",
+                "",
+                "groupe_debut = [",
+                "groupe_fin   = ]",
+                "ordre_groupe = aigu_grave",
+                'repli        = X{note}Y{sci}',
+                "do4  = A",
+                "ré3  = -",
+                "re2  = .",
+                "do#3 = #",
+                "mi3  = (",
+                "fa3  = )",
+                'sol3 = "espace littéral"',
+                "sib2 = ⮿",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    regles = gp.charger_regles(fichier)
+
+    assert regles.groupe_debut == "["
+    assert regles.groupe_fin == "]"
+    assert regles.ordre_groupe == "aigu_grave"
+    assert regles.repli == "X{note}Y{sci}"
+    assert regles.symboles[60] == "A"
+    assert regles.symboles[50] == "-"  # ré3 et re3
+    assert regles.symboles[38] == "."  # ré2
+    assert regles.symboles[49] == "#"  # # littéral, pas un commentaire
+    assert regles.symboles[52] == "("
+    assert regles.symboles[53] == ")"
+    assert regles.symboles[55] == "espace littéral"
+    assert regles.symboles[46] == "⮿"
+    assert regles.collisions == []
+    assert regles.doublons_hauteurs == []
+
+
+def test_charger_regles_enharmoniques_derniere_gagne(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(
+        "\n".join(
+            [
+                "do#3 = j",
+                "réb3 = k",
+                "sol3 = j",
+                "c'   = C",
+                "bes, = B",
+                "a,,  = A",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    regles = gp.charger_regles(fichier)
+
+    # La dernière définition enharmonique gagne, la précédente est signalée.
+    assert regles.symboles[49] == "k"
+    assert len(regles.doublons_hauteurs) == 1
+    assert "réb3" in regles.doublons_hauteurs[0]
+    assert "'k'" in regles.doublons_hauteurs[0]
+    # Collisions calculées sur les valeurs finales uniquement : "j" n'est plus
+    # porté que par sol3 (MIDI 55), aucune collision fantôme avec 49.
+    assert all(symbole != "j" for symbole, _ in regles.collisions)
+    # Notation LilyPond acceptée en bonus.
+    assert regles.symboles[60] == "C"
+    assert regles.symboles[46] == "B"
+    assert regles.symboles[33] == "A"
+
+
+def test_charger_regles_doublon_direct_derniere_gagne(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(
+        "\n".join(["ré2 = i", "ré#2 = 3", "ré2 = s"]),
+        encoding="utf-8",
+    )
+    regles = gp.charger_regles(fichier)
+
+    # Dernière définition non vide conservée pour chaque hauteur MIDI.
+    assert regles.symboles[38] == "s"
+    assert regles.symboles[39] == "3"
+    # Une seule entrée pour MIDI 38 (aucune entrée fantôme « i »).
+    midis = [midi for midi, _ in regles.entrees]
+    assert midis.count(38) == 1
+    assert [(m, n) for m, n in regles.entrees if m == 38] == [(38, "ré2")]
+    # Aucune collision fantôme pour l'ancien symbole "i".
+    assert all(symbole != "i" for symbole, _ in regles.collisions)
+    # Le remplacement est signalé.
+    assert len(regles.doublons_hauteurs) == 1
+    assert "ré2" in regles.doublons_hauteurs[0]
+    assert "'s'" in regles.doublons_hauteurs[0]
+    assert "'i'" in regles.doublons_hauteurs[0]
+
+
+def test_charger_regles_doublon_ligne_vide_n_ecrase_pas(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text("ré2 = i\nré2 =\n", encoding="utf-8")
+    regles = gp.charger_regles(fichier)
+
+    # Une ligne vide après une définition non vide est ignorée.
+    assert regles.symboles[38] == "i"
+    assert regles.doublons_hauteurs == []
+
+
+def test_charger_regles_suffixe_mg_rejete(tmp_path: Path) -> None:
+    for contenu in ("la4.mg = x\n", "la4.mg =\n"):
+        fichier = tmp_path / "regles.txt"
+        fichier.write_text(contenu, encoding="utf-8")
+        with pytest.raises(ValueError):
+            gp.charger_regles(fichier)
+
+
+@pytest.mark.parametrize(
+    "contenu",
+    [
+        "ceci n'est pas une règle",
+        "do4",
+        "= x",
+        "ordre_groupe = dièse_grave",
+        "zorg4 = X",
+        "zorg4 =",
+        "la4.mg = x",
+        "la4.mg =",
+    ],
+)
+def test_charger_regles_erreurs_explicites(tmp_path: Path, contenu: str) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(contenu + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        gp.charger_regles(fichier)
+
+
+def test_charger_regles_valeurs_vides_ignorees(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text("do4 =\n", encoding="utf-8")
+    regles = gp.charger_regles(fichier)
+
+    # Aucune entrée fantôme : ni symbole, ni collision.
+    assert regles.symboles == {}
+    assert regles.collisions == []
+    assert regles.entrees == []
+
+    # La hauteur déclenche le repli et apparaît dans le rapport.
+    do4 = note(60, 0, 0)
+    assert gp.formater_groupe([do4], regles) == gp.citer_parole("?c'")
+    extraction = gp.Extraction(
+        version="2.24.4",
+        end=Fraction(1),
+        barres=[],
+        notes=[do4],
+        attaques=[gp.Attaque(moment=Fraction(0), notes=[do4])],
+    )
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        "vide.ly",
+        [],
+        None,
+        "vide-lilycore.ly",
+        Fraction(1),
+    )
+    assert "Hauteurs sans symbole" in rapport
+    assert "do4" in rapport
+
+
+def test_charger_regles_espace_explicite_conserve(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text('do4 = " "\n', encoding="utf-8")
+    regles = gp.charger_regles(fichier)
+    assert regles.symboles[60] == " "
+
+
+def test_charger_regles_ornements(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(
+        "\n".join(
+            [
+                "ornement.trill = +1 | 0 +1 0",
+                "ornement.PRALL = -1 | 0 -1",
+                "ornement.mordent =",
+                "ornement.turn = +2",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    regles = gp.charger_regles(fichier)
+
+    assert regles.ornements["trill"] == gp.RegleOrnement("trill", 1, (0, 1, 0))
+    assert regles.ornements["prall"] == gp.RegleOrnement("prall", -1, (0, -1))
+    assert regles.ornements["turn"] == gp.RegleOrnement("turn", 2, ())
+    # Valeur vide = ornement désactivé, aucune entrée fantôme.
+    assert "mordent" not in regles.ornements
+
+
+@pytest.mark.parametrize(
+    "contenu",
+    [
+        "ornement.trill = +1 | 0 x 0",
+        "ornement.trill = | 0 +1 0",
+        "ornement.trill = +1 | 0 +1 x",
+        "ornement. = +1",
+    ],
+)
+def test_charger_regles_ornements_erreurs(
+    tmp_path: Path, contenu: str
+) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text(contenu + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        gp.charger_regles(fichier)
+
+
+def test_regles_fichier_reel_couverture_complete() -> None:
+    # ``regles.txt`` est librement édité par l'utilisateur : seules la couverture
+    # chromatique complète et les invariants de format sont vérifiés ici, jamais
+    # la valeur d'un glyphe particulier.
+    regles = gp.charger_regles(REGLES)
+
+    assert set(regles.symboles) == set(range(33, 85))
+    assert len(regles.symboles) == 52
+    assert all(symbole for symbole in regles.symboles.values())
+    assert regles.doublons_hauteurs == []
+    assert regles.repli == "?{note}"
+    assert {"trill", "prall"} <= set(regles.ornements)
+    assert regles.ornements["trill"] == gp.RegleOrnement("trill", 1, (0, 1, 0))
+    assert regles.ornements["prall"] == gp.RegleOrnement("prall", 1, (0, 1, 0))
+
+
+def test_noms_alterations_lyp_ton_vers_demitons() -> None:
+    # (ly:pitch-alteration) est en tons : 1/2 = #, 1 = ##, -1/2 = b, -1 = bb.
+    diese = note(61, 0, 0, Fraction(1, 2))  # do#4
+    assert gp._nom_francais(diese) == "do#4"
+    assert gp._nom_lilypond(diese) == "cis'"
+
+    bemol = note(61, 1, 0, Fraction(-1, 2))  # réb4
+    assert gp._nom_francais(bemol) == "réb4"
+    assert gp._nom_lilypond(bemol) == "des'"
+
+    double_diese = note(62, 0, 0, Fraction(1))  # do##4
+    assert gp._nom_francais(double_diese) == "do##4"
+    assert gp._nom_lilypond(double_diese) == "cisis'"
+
+    double_bemol = note(62, 1, 0, Fraction(-1))  # rébb4
+    assert gp._nom_francais(double_bemol) == "rébb4"
+    assert gp._nom_lilypond(double_bemol) == "deses'"
+
+
+# ---------------------------------------------------------------------------
+# 2. Fonction unique formater_groupe
+# ---------------------------------------------------------------------------
+
+
+def test_formater_groupe_ordre_et_delimiteurs() -> None:
+    la3 = note(57, 5, -1)  # a = la3
+    do4 = note(60, 0, 0)  # c' = do4
+    regles = gp.Regles(symboles={57: "é", 60: "L"})
+
+    assert gp.formater_groupe([la3, do4], regles) == '"(éL)"'
+    assert (
+        gp.formater_groupe(
+            [la3, do4],
+            gp.Regles(symboles={57: "é", 60: "L"}, ordre_groupe="aigu_grave"),
+        )
+        == '"(Lé)"'
+    )
+    assert (
+        gp.formater_groupe(
+            [la3, do4],
+            gp.Regles(
+                symboles={57: "é", 60: "L"}, groupe_debut="[", groupe_fin="]"
+            ),
+        )
+        == '"[éL]"'
+    )
+    # Une seule hauteur : pas de délimiteurs.
+    assert gp.formater_groupe([do4], regles) == '"L"'
+
+
+def test_formater_groupe_repli_et_echappement() -> None:
+    re6 = note(86, 1, 2)  # d''' = ré6
+    assert gp.formater_groupe([re6], gp.Regles(repli="?{note}")) == gp.citer_parole(
+        "?d'''"
+    )
+    assert gp.formater_groupe([re6], gp.Regles(repli="X{note}Y{sci}")) == (
+        gp.citer_parole("Xd'''Yré6")
+    )
+    assert gp.formater_groupe(
+        [note(60, 0, 0)],
+        gp.Regles(symboles={60: 'a\\b"c'}),
+    ) == gp.citer_parole('a\\b"c')
+    assert gp.citer_parole('a\\b"c') == '"a\\\\b\\"c"'
+
+
+def test_formater_groupe_ornement_sans_suite_chaine_simple() -> None:
+    do4 = note(60, 0, 0)
+    do4.ornements = ("turn",)
+    regles = gp.Regles(
+        symboles={60: "L", 64: "M"},
+        ornements={"turn": gp.RegleOrnement("turn", 2, ())},
+    )
+
+    # Ornement sans suite : seul le principal est remplacé, aucune markup
+    # inutile (chaîne simple citée).
+    rendu = gp.formater_groupe([do4], regles)
+    assert rendu == gp.citer_parole("M")
+    assert "\\markup" not in rendu
+    assert "\\lower" not in rendu
+
+
+def test_formater_groupe_ornement_avec_suite_markup() -> None:
+    do4 = note(60, 0, 0)
+    do4.ornements = ("trill",)
+    regles = gp.Regles(
+        symboles={60: "L", 62: "d", 64: "M"},
+        ornements={"trill": gp.RegleOrnement("trill", 1, (0, 1, 0))},
+    )
+
+    # Suite non vide : markup concat avec exposant bas.
+    rendu = gp.formater_groupe([do4], regles)
+    assert (
+        rendu
+        == '\\markup \\concat { "d" \\lower #0.4 \\fontsize #-3 "LdL" }'
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2b. Résolution diatonique des ornements
+# ---------------------------------------------------------------------------
+
+
+def test_note_decalee_armure_do_majeur() -> None:
+    do4 = note_avec_armure(60, 0, 0)
+    re4 = gp.note_decalee(do4, 1)
+    assert (re4.octave, re4.notename, re4.midi) == (0, 1, 62)
+    assert gp._nom_francais(re4) == "ré4"
+
+    mi4 = note_avec_armure(64, 2, 0)
+    fa4 = gp.note_decalee(mi4, 1)
+    assert (fa4.notename, fa4.midi) == (3, 65)
+    assert gp._nom_francais(fa4) == "fa4"
+
+    si4 = note_avec_armure(71, 6, 0)
+    do5 = gp.note_decalee(si4, 1)
+    assert (do5.octave, do5.notename, do5.midi) == (1, 0, 72)
+    assert gp._nom_francais(do5) == "do5"
+
+    # Descente : do4 -> si3.
+    si3 = gp.note_decalee(do4, -1)
+    assert (si3.octave, si3.notename, si3.midi) == (-1, 6, 59)
+
+
+def test_note_decalee_armure_re_mineur() -> None:
+    # \key d \minor : si bémol à l'armure, donc la4 -> sib4 (et non si4).
+    la4 = note_avec_armure(69, 5, 0, key_alts={6: Fraction(-1, 2)})
+    sib4 = gp.note_decalee(la4, 1)
+    assert (sib4.notename, sib4.alteration, sib4.midi) == (
+        6,
+        Fraction(-1, 2),
+        70,
+    )
+    assert gp._nom_francais(sib4) == "sib4"
+
+
+def test_note_decalee_alteration_accidentelle_meme_mesure() -> None:
+    # Un ré# déjà vu dans la mesure impose ré# pour la note supérieure du do.
+    do4 = note_avec_armure(60, 0, 0)
+    accidentelles = {("s", 1, 0, 1): Fraction(1, 2)}
+    re_diese4 = gp.note_decalee(do4, 1, accidentelles)
+    assert (re_diese4.alteration, re_diese4.midi) == (Fraction(1, 2), 63)
+    assert gp._nom_lilypond(re_diese4) == "dis'"
+
+
+def test_note_decalee_garde_fou_unisson() -> None:
+    # Unisson diminué : montée -> demi-ton ajouté, descente -> demi-ton retiré.
+    montee = gp.note_decalee(note_avec_armure(72, 6, 0, Fraction(1, 2)), 1)
+    assert montee.midi == 73
+    descente = gp.note_decalee(
+        note_avec_armure(60, 0, 0),
+        -1,
+        {("s", 1, -1, 6): Fraction(1, 2)},
+    )
+    assert (descente.alteration, descente.midi) == (Fraction(0), 59)
+
+
+# ---------------------------------------------------------------------------
+# 2c. Ornement pincé (\mordent) : ``0 | -1 0``
+# ---------------------------------------------------------------------------
+
+
+def _regles_mordent(symboles: dict[int, str]) -> gp.Regles:
+    """Règles minimales dédiées au pincé, indépendantes de ``regles.txt``."""
+
+    return gp.Regles(
+        symboles=symboles,
+        ornements={"mordent": gp.RegleOrnement("mordent", 0, (-1, 0))},
+    )
+
+
+def test_ornement_mordent_do_majeur() -> None:
+    # do avec pincé : do principal, si-do en exposant bas.
+    do4 = note_avec_armure(60, 0, 0)
+    do4.ornements = ("mordent",)
+    regles = _regles_mordent({60: "L", 59: "b"})
+
+    assert gp.formater_groupe([do4], regles) == (
+        '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "bL" }'
+    )
+
+
+def test_ornement_mordent_respecte_armure() -> None:
+    # Fa majeur / Ré mineur : sib à l'armure -> si3 devient sib3.
+    do4 = note_avec_armure(60, 0, 0, key_alts={6: Fraction(-1, 2)})
+    do4.ornements = ("mordent",)
+    regles = _regles_mordent({60: "L", 58: "B"})
+    assert gp.formater_groupe([do4], regles, inverser_armure=False) == (
+        '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "BL" }'
+    )
+
+    # Sol majeur : fa# à l'armure -> la note inférieure du sol est fa#4.
+    sol4 = note_avec_armure(67, 4, 0, key_alts={3: Fraction(1, 2)})
+    sol4.ornements = ("mordent",)
+    regles_sol = _regles_mordent({67: "S", 66: "F"})
+    assert gp.formater_groupe([sol4], regles_sol, inverser_armure=False) == (
+        '\\markup \\concat { "S" \\lower #0.4 \\fontsize #-3 "FS" }'
+    )
+
+    # Inversion active (défaut) : sib3 (58) lit le symbole de si3 (59).
+    do4_inv = note_avec_armure(60, 0, 0, key_alts={6: Fraction(-1, 2)})
+    do4_inv.ornements = ("mordent",)
+    regles_inv = _regles_mordent({60: "L", 59: "b", 58: "B"})
+    assert gp.formater_groupe([do4_inv], regles_inv) == (
+        '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "bL" }'
+    )
+
+    sol4_inv = note_avec_armure(67, 4, 0, key_alts={3: Fraction(1, 2)})
+    sol4_inv.ornements = ("mordent",)
+    regles_sol_inv = _regles_mordent({67: "S", 65: "f", 66: "F"})
+    assert gp.formater_groupe([sol4_inv], regles_sol_inv) == (
+        '\\markup \\concat { "S" \\lower #0.4 \\fontsize #-3 "fS" }'
+    )
+
+
+def test_ornement_mordent_alteration_accidentelle_meme_mesure() -> None:
+    regles = _regles_mordent({60: "L", 59: "b", 58: "B"})
+
+    # Non-régression (inversion désactivée) : l'accidentelle de la mesure gagne.
+    do4 = note_avec_armure(60, 0, 0, key_alts={6: Fraction(-1, 2)})
+    do4.ornements = ("mordent",)
+    assert gp.formater_groupe(
+        [do4],
+        regles,
+        accidentelles={("s", 1, -1, 6): Fraction(0)},
+        inverser_armure=False,
+    ) == '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "bL" }'
+
+    do4_b = note_avec_armure(60, 0, 0)
+    do4_b.ornements = ("mordent",)
+    assert gp.formater_groupe(
+        [do4_b],
+        regles,
+        accidentelles={("s", 1, -1, 6): Fraction(-1, 2)},
+        inverser_armure=False,
+    ) == '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "BL" }'
+
+    # Inversion active : le si3 bécarre accidentel de Fa majeur lit le sib3 (58).
+    do4_nat = note_avec_armure(60, 0, 0, key_alts={6: Fraction(-1, 2)})
+    do4_nat.ornements = ("mordent",)
+    assert gp.formater_groupe(
+        [do4_nat],
+        regles,
+        accidentelles={("s", 1, -1, 6): Fraction(0)},
+    ) == '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "BL" }'
+
+    # Do majeur (armure vide) : le sib3 accidentel reste sib3.
+    do4_sib = note_avec_armure(60, 0, 0)
+    do4_sib.ornements = ("mordent",)
+    assert gp.formater_groupe(
+        [do4_sib],
+        regles,
+        accidentelles={("s", 1, -1, 6): Fraction(-1, 2)},
+    ) == '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "BL" }'
+
+
+def test_ornement_mordent_dans_groupe_multi_notes() -> None:
+    # Deux mains/voix simultanées : délimiteurs de groupe, exposant bas sur la
+    # seule note ornée.
+    do4 = note_avec_armure(60, 0, 0)
+    do4.ornements = ("mordent",)
+    mi4 = note_avec_armure(64, 2, 0)
+    regles = _regles_mordent({60: "L", 59: "b", 64: "M"})
+
+    assert gp.formater_groupe([do4, mi4], regles) == (
+        '\\markup \\concat { "(" "L" '
+        '\\lower #0.4 \\fontsize #-3 "bL" "M" ")" }'
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. Formatage des durées
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("duree", "attendu"),
+    [
+        (Fraction(1), "1"),
+        (Fraction(1, 2), "2"),
+        (Fraction(1, 4), "4"),
+        (Fraction(1, 8), "8"),
+        (Fraction(1, 16), "16"),
+        (Fraction(1, 32), "32"),
+        (Fraction(1, 128), "128"),
+        (Fraction(3, 16), "8."),
+        (Fraction(3, 8), "4."),
+        (Fraction(7, 16), "4.."),
+        (Fraction(5, 16), "16*5"),
+        (Fraction(1, 12), "8*2/3"),
+        (Fraction(1, 3), "2*2/3"),
+        (Fraction(1, 6), "4*2/3"),
+    ],
+)
+def test_formater_duree(duree: Fraction, attendu: str) -> None:
+    texte = gp.formater_duree(duree)
+    assert texte == attendu
+    assert valeur_lilypond(texte) == duree
+
+
+def test_formater_duree_erreur() -> None:
+    with pytest.raises(ValueError):
+        gp.formater_duree(Fraction(0))
+
+
+# ---------------------------------------------------------------------------
+# 4. Référence allemande et fichier unique -lilycore.ly
+# ---------------------------------------------------------------------------
+
+
+@besoin_lilypond
+def test_reference_extraction(extraction_reference: gp.Extraction) -> None:
+    extraction = extraction_reference
+    assert extraction.version and extraction.version[0].isdigit()
+    assert extraction.end == Fraction(13)
+    assert len(extraction.barres) == 13
+    attendues = [
+        Fraction(11, 16),
+        Fraction(27, 16),
+        Fraction(43, 16),
+        Fraction(59, 16),
+        Fraction(75, 16),
+        Fraction(91, 16),
+        Fraction(107, 16),
+        Fraction(123, 16),
+        Fraction(139, 16),
+        Fraction(155, 16),
+        Fraction(171, 16),
+        Fraction(187, 16),
+        Fraction(203, 16),
+    ]
+    assert extraction.moments_barres == attendues
+    assert Fraction(96, 16) not in extraction.moments_barres
+    assert len(extraction.attaques) == 210
+
+    liees = [(n.moment, n.midi) for n in extraction.notes if n.tied]
+    assert liees == [(Fraction(95, 16), 45), (Fraction(207, 16), 50)]
+
+    attaque_95 = next(a for a in extraction.attaques if a.moment == Fraction(95, 16))
+    attaque_207 = next(a for a in extraction.attaques if a.moment == Fraction(207, 16))
+    assert 45 not in {n.midi for n in attaque_95.notes}
+    assert 33 in {n.midi for n in attaque_95.notes}
+    assert 50 not in {n.midi for n in attaque_207.notes}
+    assert 38 in {n.midi for n in attaque_207.notes}
+
+    # Triples croches : quatre notes de durée 1/32 (deux groupes de deux).
+    assert sum(1 for n in extraction.notes if n.duree == Fraction(1, 32)) == 4
+
+
+def _parole_attendue(regles: gp.Regles, midis: tuple[int, ...]) -> str:
+    """Syllabe attendue, construite depuis ``regles.symboles`` (éditable)."""
+
+    ordre = sorted(midis, reverse=regles.ordre_groupe != "grave_aigu")
+    symboles = [regles.symboles[midi] for midi in ordre]
+    if len(symboles) == 1:
+        return gp.citer_parole(symboles[0])
+    return gp.citer_parole(
+        f"{regles.groupe_debut}{''.join(symboles)}{regles.groupe_fin}"
+    )
+
+
+def _markup_attendu(
+    regles: gp.Regles,
+    items: list[tuple[int, int, tuple[int, ...] | None]],
+) -> str:
+    """Markup attendu d'un groupe, construit depuis ``regles.symboles``.
+
+    ``items`` : ``(hauteur écrite, hauteur principale, suite ou None)`` pour
+    chaque note de l'attaque ; l'ordre de groupe suit ``regles.ordre_groupe``.
+    """
+
+    ordre = sorted(
+        items,
+        key=lambda item: (
+            item[0] if regles.ordre_groupe == "grave_aigu" else -item[0]
+        ),
+    )
+    fragments: list[str] = []
+    if len(ordre) > 1:
+        fragments.append(gp.citer_parole(regles.groupe_debut))
+    for _, principal, suite in ordre:
+        fragments.append(gp.citer_parole(regles.symboles[principal]))
+        if suite is not None:
+            fragments.append(
+                "\\lower #0.4 \\fontsize #-3 "
+                + gp.citer_parole(
+                    "".join(regles.symboles[midi] for midi in suite)
+                )
+            )
+    if len(ordre) > 1:
+        fragments.append(gp.citer_parole(regles.groupe_fin))
+    return "\\markup \\concat { " + " ".join(fragments) + " }"
+
+
+# Hauteurs MIDI exactes des 32 premières attaques d'``allemande.ly`` (structure
+# musicale figée, indépendante du contenu éditable de ``regles.txt``).
+MIDIS_32_PREMIERES_ATTAQUES: tuple[tuple[int, ...], ...] = (
+    (69,),
+    (71,),
+    (73,),
+    (74,),
+    (69,),
+    (65,),
+    (69,),
+    (62,),
+    (50, 77),
+    (53, 76),
+    (55, 74),
+    (57, 73),
+    (52,),
+    (49, 69),
+    (52,),
+    (45,),
+    (76,),
+    (57, 81),
+    (73,),
+    (59, 74),
+    (79,),
+    (62, 77),
+    (79,),
+    (61, 76),
+    (81,),
+    (57, 79),
+    (81,),
+    (62, 77),
+    (57,),
+    (53, 74),
+    (57,),
+    (50,),
+)
+
+
+@besoin_lilypond
+def test_reference_premieres_32_attaques(
+    extraction_reference: gp.Extraction, regles_reference: gp.Regles
+) -> None:
+    # Structure musicale : hauteurs MIDI exactes et ordre ``grave_aigu``.
+    extraites = [
+        tuple(n.midi for n in sorted(attaque.notes, key=lambda n: n.midi))
+        for attaque in extraction_reference.attaques[:32]
+    ]
+    assert extraites == list(MIDIS_32_PREMIERES_ATTAQUES)
+
+    evenements, fin = gp.construire_evenements(
+        extraction_reference, regles_reference, ornements=False
+    )
+    attaques = [e.parole for e in evenements if e.est_attaque]
+    attendu = [
+        _parole_attendue(regles_reference, midis)
+        for midis in MIDIS_32_PREMIERES_ATTAQUES
+    ]
+    assert attaques[:32] == attendu
+    assert len(attaques) == 210
+    assert fin == Fraction(13)
+
+
+@besoin_lilypond
+def test_reference_allemande_trilles(
+    extraction_reference: gp.Extraction, regles_reference: gp.Regles
+) -> None:
+    evenements, _ = gp.construire_evenements(
+        extraction_reference, regles_reference, ornements=True
+    )
+    paroles = [e.parole for e in evenements if e.est_attaque]
+
+    # Mesure 1 pos 1 : la3 (57) + do#5 (73) \prall -> principal ré5 (74),
+    # suite do#5-ré5-do#5.
+    assert (
+        _markup_attendu(regles_reference, [(57, 57, None), (73, 74, (73, 74, 73))])
+        in paroles
+    )
+    # Mesure 1 pos 13 : do#4 (61) \prall + mi5 (76) -> principal ré4 (62),
+    # suite do#4-ré4-do#4.
+    assert (
+        _markup_attendu(regles_reference, [(61, 62, (61, 62, 61)), (76, 76, None)])
+        in paroles
+    )
+    # Mesure 2 pos 1 : ré4 (62) + fa5 (77) \prall -> principal sol5 (79),
+    # suite fa5-sol5-fa5.
+    assert (
+        _markup_attendu(regles_reference, [(62, 62, None), (77, 79, (77, 79, 77))])
+        in paroles
+    )
+
+
+@besoin_lilypond
+def test_replis_alterations_manquantes_allemande(
+    extraction_reference: gp.Extraction,
+) -> None:
+    # Règles volontairement vides : le repli doit nommer la vraie hauteur, sans
+    # dépendre du contenu (librement éditable) de ``regles.txt``.
+    regles_vides = gp.Regles(repli="?{note}")
+    attendus = {
+        70: "?bes'",  # sib4 (MIDI 70)
+        54: "?fis",  # fa#3 (MIDI 54)
+        68: "?gis'",  # sol#4 (MIDI 68)
+    }
+    for midi, attendu in attendus.items():
+        premiere = next(n for n in extraction_reference.notes if n.midi == midi)
+        assert gp._symbole_manquant(premiere, regles_vides) == attendu
+
+    evenements, _ = gp.construire_evenements(
+        extraction_reference, regles_vides, ornements=False
+    )
+    paroles = " ".join(e.parole or "" for e in evenements if e.est_attaque)
+    assert "?bes'" in paroles
+    assert "?fis" in paroles
+    assert "?gis'" in paroles
+
+    rapport = gp.construire_rapport(
+        extraction_reference,
+        regles_vides,
+        ALLEMANDE,
+        evenements,
+        None,
+        "allemande-lilycore.ly",
+        extraction_reference.end,
+        ornements=False,
+    )
+    assert "sib4" in rapport
+    assert "fa#3" in rapport
+    assert "sol#4" in rapport
+
+
+@besoin_lilypond
+def test_reference_lilycore_single_file(tmp_path: Path) -> None:
+    regles = gp.charger_regles(REGLES)
+    extraction = gp.extraire_evenements(ALLEMANDE, use_cache=True)
+    evenements, fin = gp.construire_evenements(extraction, regles)
+
+    avant = ALLEMANDE.read_text(encoding="utf-8")
+    bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
+    sortie = gp.generer_lilycore(
+        ALLEMANDE,
+        tmp_path / "allemande-lilycore.ly",
+        bloc,
+        extraction.version,
+        "parolesAuto",
+        texte_source=(
+            extraction.migration.texte
+            if extraction.migration is not None
+            else None
+        ),
+    )
+
+    texte = sortie.read_text(encoding="utf-8")
+
+    # Un unique fichier : aucun -paroles.ly ni -auto.ly, source intacte.
+    assert not (tmp_path / "allemande-paroles.ly").exists()
+    assert not (tmp_path / "allemande-auto.ly").exists()
+    assert ALLEMANDE.read_text(encoding="utf-8") == avant
+
+    assert bloc.count("|") == 13  # une barre par mesure interne
+    assert "parolesAuto = \\lyricmode" in texte
+    assert f'\\version "{extraction.version}"' in texte
+    assert "\\parolesAuto" in texte
+    assert "parolesHaut" not in texte
+    assert "\\include" not in texte
+    assert "parolesBas" in texte
+    for intact in ("global =", "mainDroite", "mainGauche", "\\header", "\\layout", "\\midi"):
+        assert intact in texte
+    assert fin == Fraction(13)
+
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert not compilation.glyphe_manquant
+    assert compilation.pdf is not None and compilation.pdf.exists()
+
+
+def test_generer_lilycore_refuse_ecraser_source(tmp_path: Path) -> None:
+    source = tmp_path / "source.ly"
+    source.write_text(
+        '\\version "2.24.4"\nv = \\lyricmode { "a" }\n\\score { \\new Staff { c\'1 } }\n',
+        encoding="utf-8",
+    )
+    avant = source.read_text(encoding="utf-8")
+    bloc = 'parolesAuto = \\lyricmode { "a"1 }\n'
+    with pytest.raises(ValueError):
+        gp.generer_lilycore(source, source, bloc, "2.24.4")
+    assert source.read_text(encoding="utf-8") == avant
+
+
+def test_executer_refuse_sortie_sur_source(tmp_path: Path) -> None:
+    source = tmp_path / "source.ly"
+    source.write_text('\\version "2.24.4"\n\\score { \\new Staff { c\'1 } }\n')
+    code = gp.executer(
+        source,
+        regles_path=REGLES,
+        sortie_path=source,
+        compiler=False,
+        use_cache=False,
+    )
+    assert code == 2
+    assert source.read_text(encoding="utf-8").endswith("}\n")
+
+
+# ---------------------------------------------------------------------------
+# 5. Cas limites réellement compilés
+# ---------------------------------------------------------------------------
+
+
+def _ecrire_regles_synthetiques(tmp_path: Path) -> Path:
+    """Fichier de règles dédié aux cas limites, indépendant de ``regles.txt``.
+
+    Les tests synthétiques ne doivent pas dépendre des symboles réels (que
+    l'utilisateur complète ou modifie librement dans ``lilypond/regles.txt``).
+    """
+
+    fichier = tmp_path / "_regles_synthetiques.txt"
+    if not fichier.exists():
+        fichier.write_text(
+            "\n".join(
+                [
+                    "# Règles synthétiques pour les cas limites.",
+                    "groupe_debut = (",
+                    "groupe_fin   = )",
+                    "ordre_groupe = grave_aigu",
+                    "repli        = ?{note}",
+                    "do4  = L",
+                    "ré4  = d",
+                    "mi4  = M",
+                    "fa4  = F",
+                    "sol4 = S",
+                    "la4  = -",
+                    "si4  = t",
+                    "do5  = R",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    return fichier
+
+
+def _generer_et_compiler(
+    tmp_path: Path,
+    nom: str,
+    source_texte: str,
+    regles_path: Path | None = None,
+    agrements: bool = False,
+    inverser_armure: bool = True,
+) -> tuple[gp.Extraction, list[gp.Evenement], gp.Compilation, str, str]:
+    source = tmp_path / f"{nom}.ly"
+    source.write_text(source_texte, encoding="utf-8")
+    if regles_path is None:
+        regles_path = _ecrire_regles_synthetiques(tmp_path)
+    regles = gp.charger_regles(regles_path)
+    extraction = gp.extraire_evenements(source, use_cache=True)
+    evenements, _ = gp.construire_evenements(
+        extraction,
+        regles,
+        agrements=agrements,
+        inverser_armure=inverser_armure,
+    )
+    bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
+    sortie = gp.generer_lilycore(
+        source,
+        tmp_path / f"{nom}-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=(
+            extraction.migration.texte
+            if extraction.migration is not None
+            else None
+        ),
+    )
+
+    compilation = gp.compiler_partition(sortie)
+    return (
+        extraction,
+        evenements,
+        compilation,
+        bloc,
+        sortie.read_text(encoding="utf-8"),
+    )
+
+
+@besoin_lilypond
+def test_cas_silences_initiaux_et_medians(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    r1 |
+    r4 c'4 d'4 e'4 |
+    f'2. r4 |
+    <c' e' g'>1 |
+  }
+}
+"""
+    _, evenements, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "silences", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "\\skip 1" in bloc
+    assert "\\skip 4" in bloc
+    assert evenements[0].texte.startswith("\\skip")
+    assert any(not e.est_attaque for e in evenements)
+
+
+@besoin_lilypond
+def test_cas_tenue_traversant_une_barre(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 2/4
+    c'4 c'4 ~ |
+    c'4 r4 |
+    d'2 |
+  }
+}
+"""
+    extraction, evenements, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "tenue", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "|" in bloc
+    assert "\\skip" in bloc
+    # La note liée ne ré-attaque pas : une seule attaque sur le do.
+    attaques = [e for e in evenements if e.est_attaque]
+    assert [str(a.debut) for a in attaques] == ["0", "1/4", "1"]
+    assert len([n for n in extraction.notes if n.tied]) == 1
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("agrements", [False, True])
+def test_cas_ornements_et_notes_dagrement(
+    tmp_path: Path, agrements: bool
+) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    \partial 4 c'4 |
+    \grace { d'16 e'16 } f'4-\prall ( g'8 ) a'4 b'4 c'8 |
+    c'1 |
+  }
+}
+"""
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, f"grace_{agrements}", source, agrements=agrements
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "\\prall" not in bloc
+
+    if agrements:
+        assert '\\markup { \\lower #0.4 \\fontsize #-3 "d" }16' in bloc
+        assert '\\markup { \\lower #0.4 \\fontsize #-3 "M" }16' in bloc
+        assert "\\grace { \\skip" not in bloc
+    else:
+        # Deux doubles croches d'agrément = une noire de \skip (aucun texte).
+        assert "\\grace { \\skip 8 }" in bloc
+        assert "\\lower #0.4" not in bloc
+        assert '"d"16' not in bloc
+        assert '"M"16' not in bloc
+
+
+@besoin_lilypond
+def test_cas_voix_multiples_mesures_et_accords(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  <<
+    \new Staff = "h" <<
+      \new Voice = "a" {
+        \voiceOne
+        \time 3/4 \partial 4 c'4 |
+        <c' e'>2 g'4 |
+        \time 4/4 <d' f'>1 |
+      }
+      \new Voice = "b" {
+        \voiceTwo
+        \partial 4 c'4 |
+        c'2. |
+        d'2 a'2 |
+      }
+    >>
+  >>
+}
+"""
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "voix", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert "|" in bloc
+    # Unisson c' aux mesures 1, 2 et 3 : dédoublonné dans le groupe (L seul).
+    assert '"L"4' in bloc
+    assert '"L"2' in bloc or '"(LM)"2' in bloc
+    unissons = gp._unissons(
+        gp.extraire_evenements(tmp_path / "voix.ly", use_cache=True)
+    )
+    assert len(unissons) >= 3
+
+
+@besoin_lilypond
+def test_cas_unisson_deux_mains_tenu_jusqu_a_la_plus_longue(
+    tmp_path: Path,
+) -> None:
+    # La main gauche relâche à 1/2, la main droite tient jusqu'à 1 : une seule
+    # attaque, aucune coupure/skip prématuré à 1/2.
+    source = r"""\version "2.24.4"
+\score {
+  \new PianoStaff <<
+    \new Staff = "haut" { \time 4/4 c'1 }
+    \new Staff = "bas"  { c'2 r2 }
+  >>
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "unisson", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert '"L"1' in bloc  # unisson dédoublonné une seule fois
+    assert "\\skip" not in bloc  # pas de \skip avant le relâchement long
+
+    regles = gp.charger_regles(_ecrire_regles_synthetiques(tmp_path))
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        tmp_path / "unisson.ly",
+        [],
+        compilation,
+        tmp_path / "unisson-lilycore.ly",
+        extraction.end,
+    )
+    assert "unisson simultané" in rapport
+    assert "plus longue main" in rapport
+
+
+@besoin_lilypond
+def test_cas_hauteur_manquante_collision_et_inutilisee(tmp_path: Path) -> None:
+    regles = tmp_path / "regles_test.txt"
+    regles.write_text(
+        "\n".join(
+            [
+                "groupe_debut = (",
+                "groupe_fin   = )",
+                "ordre_groupe = grave_aigu",
+                "repli        = ?{note}",
+                "do4 = L",
+                "ré4 = d",
+                "mi4 = M",
+                "do5 = L",  # collision avec do4
+                "do6 = V",  # jamais utilisée
+            ]
+        ),
+        encoding="utf-8",
+    )
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    d'''4 c'4 d'4 e'4 |
+  }
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "manque", source, regles_path=regles
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert gp.citer_parole("?d'''") in bloc
+
+    regles_chargees = gp.charger_regles(regles)
+    rapport = gp.construire_rapport(
+        extraction,
+        regles_chargees,
+        tmp_path / "manque.ly",
+        [],
+        compilation,
+        tmp_path / "manque-lilycore.ly",
+        extraction.end,
+    )
+    assert "Hauteurs sans symbole" in rapport
+    assert "ré6" in rapport
+    assert "Collisions de symboles" in rapport
+    assert "jamais utilisées" in rapport
+    assert "do6" in rapport
+    assert "unisson" not in rapport.lower()
+
+
+def test_rapport_signale_doublon_de_hauteur(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text("ré2 = i\nré#2 = 3\nré2 = s\n", encoding="utf-8")
+    regles = gp.charger_regles(fichier)
+
+    re2 = note(38, 1, -1)  # d, = ré2
+    extraction = gp.Extraction(
+        version="2.24.4",
+        end=Fraction(1),
+        barres=[],
+        notes=[re2],
+        attaques=[gp.Attaque(moment=Fraction(0), notes=[re2])],
+    )
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        "x.ly",
+        [],
+        None,
+        "x-lilycore.ly",
+        Fraction(1),
+    )
+    assert "Cas ambigus" in rapport
+    assert "doublon de hauteur" in rapport
+    assert "ré2" in rapport
+
+
+@besoin_lilypond
+def test_cas_ornements_trille_compile(tmp_path: Path) -> None:
+    regles = tmp_path / "regles_orn.txt"
+    regles.write_text(
+        "\n".join(
+            [
+                "groupe_debut = (",
+                "groupe_fin   = )",
+                "ordre_groupe = grave_aigu",
+                "repli        = ?{note}",
+                "do4  = L",
+                "ré4  = d",
+                "mi4  = M",
+                "fa4  = F",
+                "sol4 = S",
+                "la4  = -",
+                "si4  = t",
+                "do5  = R",
+                "ornement.trill = +1 | 0 +1 0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c'4\trill e'4\startTrillSpan f'4\stopTrillSpan <c'\trill e'>4 |
+    d'4 r2 r4 |
+  }
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "orn", source, regles_path=regles
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert not compilation.glyphe_manquant
+
+    # Trille isolé c'4\trill : principal ré4 (d), suite do-ré-do (LdL).
+    assert (
+        '\\markup \\concat { "d" \\lower #0.4 \\fontsize #-3 "LdL" }'
+    ) in bloc
+    # Accord <c'\trill e'> : trille attaché à la note la plus aiguë (e' -> fa4).
+    assert (
+        '\\markup \\concat { "(" "L" "F" '
+        '\\lower #0.4 \\fontsize #-3 "MFM" ")" }'
+    ) in bloc
+
+    # --no-ornements : plus aucun exposant d'ornement.
+    regles_chargees = gp.charger_regles(regles)
+    sans, _ = gp.construire_evenements(
+        extraction, regles_chargees, ornements=False
+    )
+    paroles = [e.parole or "" for e in sans if e.est_attaque]
+    assert "\\lower #0.4" not in " ".join(paroles)
+    assert '"L"' in paroles
+
+
+@besoin_lilypond
+def test_cas_ornement_hauteur_superieure_manquante(tmp_path: Path) -> None:
+    regles = tmp_path / "regles_orn_manque.txt"
+    regles.write_text(
+        "\n".join(
+            [
+                "groupe_debut = (",
+                "groupe_fin   = )",
+                "ordre_groupe = grave_aigu",
+                "repli        = ?{note}",
+                "do4  = L",
+                "ré4  = d",
+                "do5  = R",
+                "ornement.trill = +1 | 0 +1 0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    source = tmp_path / "orn_manque.ly"
+    source.write_text(
+        r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c''4\trill r2. |
+  }
+}
+""",
+        encoding="utf-8",
+    )
+    regles_chargees = gp.charger_regles(regles)
+    extraction = gp.extraire_evenements(source, use_cache=True)
+    evenements, _ = gp.construire_evenements(
+        extraction, regles_chargees, ornements=True
+    )
+    bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
+    sortie = gp.generer_lilycore(
+        source, tmp_path / "orn_manque-lilycore.ly", bloc, extraction.version
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+
+    # Principal ré5 et suite do5-ré5-do5 : repli tolérant pour ré5.
+    assert gp.citer_parole("?d''") in bloc
+    assert gp.citer_parole("R?d''R") in bloc
+
+    rapport = gp.construire_rapport(
+        extraction,
+        regles_chargees,
+        source,
+        evenements,
+        compilation,
+        sortie,
+        extraction.end,
+        ornements=True,
+    )
+    assert "ré5" in rapport
+    section = rapport.split("--- Entrées de regles.txt jamais utilisées ---")[1]
+    section = section.split("---")[0]
+    assert "do5" not in section
+
+
+def _ecrire_regles_mordent(tmp_path: Path) -> Path:
+    """Règles synthétiques avec le pincé ``0 | -1 0`` (fa majeur inclus)."""
+
+    regles = tmp_path / "regles_mordent.txt"
+    regles.write_text(
+        "\n".join(
+            [
+                "groupe_debut = (",
+                "groupe_fin   = )",
+                "ordre_groupe = grave_aigu",
+                "repli        = ?{note}",
+                "do4  = L",
+                "ré4  = d",
+                "mi4  = M",
+                "fa4  = F",
+                "sol4 = S",
+                "la4  = -",
+                "si4  = t",
+                "do5  = R",
+                "si3  = b",
+                "sib3 = B",
+                "sib4 = T",
+                "fa#4 = X",
+                "ornement.mordent = 0 | -1 0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    return regles
+
+
+@besoin_lilypond
+def test_cas_ornements_mordent_compile(tmp_path: Path) -> None:
+    regles = _ecrire_regles_mordent(tmp_path)
+    source = r"""\version "2.24.4"
+\score {
+  \new PianoStaff <<
+    \new Staff = "haut" {
+      \time 4/4
+      \key c \major
+      c'4\mordent d'4 e'4 f'4 |
+      \key f \major
+      b'!4 c''4-\mordent d''4 e''4 |
+      \key g \major
+      d''4^\mordent e''4 fis''4 g''4 |
+      g''4_\mordent a''4 b''4 c'''4 |
+    }
+    \new Staff = "bas" {
+      \time 4/4
+      r2 r2 |
+      f2 c2 |
+      g2 d2 |
+      g2 d2 |
+    }
+  >>
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "mordent", source, regles_path=regles
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert not compilation.glyphe_manquant
+
+    # do4\mordent en Do majeur : do principal, si-do en exposant bas.
+    assert (
+        '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "bL" }'
+    ) in bloc
+    # do5-\mordent en Fa majeur : le si4 bécarre accidentel de la mesure, lu
+    # via l'inversion d'armure (si4 -> sib4), donne « TR » (sinon repli ?bes').
+    assert (
+        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
+    ) in bloc
+    assert gp.citer_parole("?bes'") not in bloc
+
+    # --no-inverser-armure : correspondance brute, suite « tR ».
+    _, _, compilation_brute, bloc_brut, _ = _generer_et_compiler(
+        tmp_path,
+        "mordent_brut",
+        source,
+        regles_path=regles,
+        inverser_armure=False,
+    )
+    assert compilation_brute.ok, compilation_brute.sortie
+    assert not compilation_brute.barcheck
+    assert not compilation_brute.glyphe_manquant
+    assert (
+        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "tR" }'
+    ) in bloc_brut
+    assert (
+        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
+    ) not in bloc_brut
+
+    # --no-ornements : plus aucun exposant de pincé, symboles simples conservés.
+    regles_chargees = gp.charger_regles(regles)
+    sans, _ = gp.construire_evenements(
+        extraction, regles_chargees, ornements=False
+    )
+    paroles = " ".join(e.parole or "" for e in sans if e.est_attaque)
+    assert "\\lower #0.4" not in paroles
+    assert '"bL"' not in paroles
+    assert '"tR"' not in paroles
+    assert '"L"' in paroles
+
+
+@besoin_lilypond
+def test_cas_ornement_mordent_hauteur_inferieure_manquante(
+    tmp_path: Path,
+) -> None:
+    regles = tmp_path / "regles_mordent_manque.txt"
+    regles.write_text(
+        "\n".join(
+            [
+                "groupe_debut = (",
+                "groupe_fin   = )",
+                "ordre_groupe = grave_aigu",
+                "repli        = ?{note}",
+                "do4  = L",
+                "ornement.mordent = 0 | -1 0",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    source = tmp_path / "mordent_manque.ly"
+    source.write_text(
+        r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c'4\mordent r2. |
+  }
+}
+""",
+        encoding="utf-8",
+    )
+    regles_chargees = gp.charger_regles(regles)
+    extraction = gp.extraire_evenements(source, use_cache=True)
+    evenements, _ = gp.construire_evenements(
+        extraction, regles_chargees, ornements=True
+    )
+    bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
+    sortie = gp.generer_lilycore(
+        source, tmp_path / "mordent_manque-lilycore.ly", bloc, extraction.version
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+
+    # Principal do4 (L) et suite si3-do4 : si3 absent -> repli ?b.
+    assert gp.citer_parole("L") in bloc
+    assert gp.citer_parole("?bL") in bloc
+
+    rapport = gp.construire_rapport(
+        extraction,
+        regles_chargees,
+        source,
+        evenements,
+        compilation,
+        sortie,
+        extraction.end,
+        ornements=True,
+    )
+    assert "Hauteurs sans symbole" in rapport
+    section = rapport.split("--- Hauteurs sans symbole ---")[1].split("---")[0]
+    assert "si3" in section
+
+
+# ---------------------------------------------------------------------------
+# 6. Robustesse baroque : signatures, mesures irrégulières, cadences
+# ---------------------------------------------------------------------------
+
+
+@besoin_lilypond
+def test_cas_signatures_rythmiques_variees(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 3/8 c'8 d'8 e'8 |
+    \time 6/8 f'8 g'8 a'8 b'8 c''8 d''8 |
+    \time 2/2 e''2 f''2 |
+    \time 3/2 g''2 a''2 b''2 |
+    \time 5/4 c'''4 d'''4 e'''4 f'''4 g'''4 |
+  }
+}
+"""
+    extraction, _, compilation, _, _ = _generer_et_compiler(
+        tmp_path, "signatures", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+
+    signatures = [b.signature for b in extraction.barres]
+    assert signatures == ["3/8", "6/8", "2/2", "3/2", "5/4"]
+
+    assert gp._localiser(Fraction(1, 8), extraction.barres) == (
+        "mesure 1, temps 2 (offset 1/8)"
+    )
+    assert gp._localiser(Fraction(1, 2), extraction.barres) == (
+        "mesure 2, temps 2 (offset 1/8)"
+    )
+    assert gp._localiser(Fraction(13, 8), extraction.barres) == (
+        "mesure 3, temps 2 (offset 1/2)"
+    )
+    assert gp._localiser(Fraction(21, 8), extraction.barres) == (
+        "mesure 4, temps 2 (offset 1/2)"
+    )
+    assert gp._localiser(Fraction(31, 8), extraction.barres) == (
+        "mesure 5, temps 2 (offset 1/4)"
+    )
+
+
+@besoin_lilypond
+def test_cas_mesure_irreguliere(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c'4 d'4 e'4 f'4 |
+    \set Timing.measureLength = #(ly:make-moment 5/8)
+    g'8 a'8 b'8 c''8 d''8 |
+    \set Timing.measureLength = #(ly:make-moment 4/4)
+    e''4 f''4 g''4 a''4 |
+  }
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "irreguliere", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert any(b.longueur == Fraction(5, 8) for b in extraction.barres)
+    # Aucune division par zéro et localisation exploitable.
+    for note in extraction.notes:
+        assert gp._localiser(note.moment, extraction.barres)
+
+
+@besoin_lilypond
+def test_cas_cadence_libre(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    c'4 d'4 e'4 f'4 |
+    \cadenzaOn
+    g'4 a'4 b'4 c''4
+    \cadenzaOff \bar "|."
+  }
+}
+"""
+    extraction, _, compilation, _, _ = _generer_et_compiler(
+        tmp_path, "cadence", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    # Une seule vraie barre (fin de la première mesure), aucune fausse barre
+    # pendant la cadence.
+    assert [b.moment for b in extraction.barres] == [Fraction(1)]
+    for moment in (Fraction(5, 4), Fraction(3, 2), Fraction(7, 4)):
+        assert gp._localiser(moment, extraction.barres).startswith("mesure 2,")
+
+
+@besoin_lilypond
+def test_cas_prelude_entierement_non_mesure(tmp_path: Path) -> None:
+    source = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \cadenzaOn
+    c'4 d'4 e'4 f'4 g'4
+    \cadenzaOff \bar "|."
+  }
+}
+"""
+    extraction, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "prelude", source
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert extraction.barres == []
+    assert "|" not in bloc
+    assert gp._localiser(Fraction(1, 4), extraction.barres) == (
+        "hors mesure (moment 1/4)"
+    )
+
+
+def test_localiser_sans_barres() -> None:
+    assert gp._localiser(Fraction(1, 4), []) == "hors mesure (moment 1/4)"
+
+
+# ---------------------------------------------------------------------------
+# 7. Cache et bout en bout
+# ---------------------------------------------------------------------------
+
+
+@besoin_lilypond
+def test_cache_et_no_cache() -> None:
+    premier = gp.extraire_evenements(ALLEMANDE, use_cache=True)
+    second = gp.extraire_evenements(ALLEMANDE, use_cache=True)
+    assert second.cache_utilise is True
+    assert premier.end == second.end
+    assert len(premier.attaques) == len(second.attaques)
+
+    sans_cache = gp.extraire_evenements(ALLEMANDE, use_cache=False)
+    assert sans_cache.cache_utilise is False
+    assert sans_cache.end == premier.end
+
+
+@besoin_lilypond
+def test_bout_en_bout_allemande(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sortie = tmp_path / "allemande-lilycore.ly"
+    code = gp.executer(
+        ALLEMANDE, sortie_path=sortie, compiler=True, ornements=True
+    )
+    assert code == 0
+    assert sortie.exists()
+    assert (tmp_path / "allemande-lilycore.pdf").exists()
+    assert "\\lower #0.4 \\fontsize #-3" in sortie.read_text(encoding="utf-8")
+    rapport = capsys.readouterr().out
+    assert "Compilation       : SUCCÈS" in rapport
+    assert "barcheck" not in rapport.lower()
+    assert "glyphe" not in rapport.lower()
+
+
+# ---------------------------------------------------------------------------
+# 8. API programmatique (traiter_fichier), collecte et mode lot
+# ---------------------------------------------------------------------------
+
+
+def _ecrire_source(chemin: Path, notes: str) -> Path:
+    """Écrit une partition LilyPond minimale valide."""
+
+    chemin.parent.mkdir(parents=True, exist_ok=True)
+    chemin.write_text(
+        '\\version "2.24.4"\n\\score { \\new Staff { \\time 4/4 '
+        + notes
+        + " | } }\n",
+        encoding="utf-8",
+    )
+    return chemin
+
+
+def test_nettoyer_entree_guillemets_windows(tmp_path: Path) -> None:
+    chemin = tmp_path / "fichier.ly"
+    assert gp.nettoyer_entree(f'  "{chemin}"  ') == str(chemin)
+    assert gp.nettoyer_entree(f"'{chemin}'") == str(chemin)
+    assert gp.nettoyer_entree(f"\"'{chemin}'\"") == str(chemin)
+    assert gp.nettoyer_entree("   ") == ""
+
+
+def test_traiter_fichier_refus_ecraser_source(tmp_path: Path) -> None:
+    source = _ecrire_source(tmp_path / "source.ly", "c'1")
+    avant = source.read_text(encoding="utf-8")
+    resultat = gp.traiter_fichier(
+        source, regles_path=REGLES, sortie_path=source, compiler=False
+    )
+    assert resultat.code == 2
+    assert resultat.erreur is not None and "refus" in resultat.erreur
+    assert resultat.rapport == ""
+    assert resultat.sortie == source
+    assert source.read_text(encoding="utf-8") == avant
+
+
+def test_traiter_fichier_regles_introuvables(tmp_path: Path) -> None:
+    source = _ecrire_source(tmp_path / "source.ly", "c'1")
+    resultat = gp.traiter_fichier(
+        source,
+        regles_path=tmp_path / "regles_absents.txt",
+        compiler=False,
+    )
+    assert resultat.code == 2
+    assert "règles introuvable" in (resultat.erreur or "")
+
+
+def test_traiter_fichier_capture_erreur_partition_absente(
+    tmp_path: Path,
+) -> None:
+    resultat = gp.traiter_fichier(
+        tmp_path / "absente.ly", regles_path=REGLES, compiler=False
+    )
+    assert resultat.code == 2
+    assert resultat.erreur
+    assert resultat.sortie == tmp_path / "absente-lilycore.ly"
+
+
+def test_traiter_fichier_silencieux(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = _ecrire_source(tmp_path / "source.ly", "c'1")
+    gp.traiter_fichier(source, regles_path=REGLES, sortie_path=source)
+    capture = capsys.readouterr()
+    assert capture.out == ""
+    assert capture.err == ""
+
+
+@besoin_lilypond
+def test_traiter_fichier_succes_sans_compilation(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sortie = tmp_path / "allemande-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        ALLEMANDE, sortie_path=sortie, compiler=False
+    )
+    assert resultat.code == 0
+    assert resultat.erreur is None
+    assert resultat.sortie == sortie
+    assert resultat.pdf is None
+    assert resultat.compilation is None
+    assert resultat.rapport
+    assert "Compilation       : désactivée" in resultat.rapport
+    assert sortie.exists()
+    assert capsys.readouterr().out == ""
+
+
+@besoin_lilypond
+def test_main_mono_fichier_retrocompatible(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sortie = tmp_path / "unique-lilycore.ly"
+    code = gp.main([str(ALLEMANDE), "--sortie", str(sortie), "--no-compile"])
+    assert code == 0
+    assert sortie.exists()
+    assert "Compilation       : désactivée" in capsys.readouterr().out
+
+
+# -- collecter_partitions --------------------------------------------------
+
+
+def test_collecter_partitions_fichier_unique(tmp_path: Path) -> None:
+    fichier = _ecrire_source(tmp_path / "a.ly", "c'1")
+    collecte = gp.collecter_partitions([fichier])
+    assert collecte.fichiers == [fichier]
+    assert collecte.ignores == []
+    assert collecte.erreurs == []
+
+
+def test_collecter_partitions_multi_et_dedoublonnage(
+    tmp_path: Path,
+) -> None:
+    a = _ecrire_source(tmp_path / "a.ly", "c'1")
+    b = _ecrire_source(tmp_path / "b.ly", "d'1")
+    collecte = gp.collecter_partitions(
+        [a, f'"{b}"', str(a), f"  '{b}'  "]
+    )
+    assert collecte.fichiers == [a, b]
+
+
+def test_collecter_partitions_erreurs_et_ignores(tmp_path: Path) -> None:
+    texte = tmp_path / "notes.txt"
+    texte.write_text("pas une partition", encoding="utf-8")
+    generee = _ecrire_source(tmp_path / "x-lilycore.ly", "c'1")
+    collecte = gp.collecter_partitions(
+        [tmp_path / "absent.ly", "   ", texte, generee, gp.EXTRACTEUR]
+    )
+    assert collecte.fichiers == []
+    assert [texte_ for texte_, _ in collecte.erreurs] == [
+        str(tmp_path / "absent.ly"),
+        "",
+    ]
+    motifs = {chemin.name: motif for chemin, motif in collecte.ignores}
+    assert "extension non .ly" in motifs["notes.txt"]
+    assert "lilycore" in motifs["x-lilycore.ly"]
+    assert "extracteur" in motifs["extract_events.ly"]
+
+
+def test_collecter_partitions_dossier_simple_et_recursif(
+    tmp_path: Path,
+) -> None:
+    dossier = tmp_path / "lot"
+    a = _ecrire_source(dossier / "a.ly", "c'1")
+    generee = _ecrire_source(dossier / "a-lilycore.ly", "c'1")
+    sous = _ecrire_source(dossier / "sous" / "b.ly", "d'1")
+    _ecrire_source(dossier / ".git" / "c.ly", "e'1")
+
+    simple = gp.collecter_partitions([dossier])
+    assert simple.fichiers == [a]
+    assert any(chemin == generee for chemin, _ in simple.ignores)
+
+    recursif = gp.collecter_partitions([dossier], recursif=True)
+    assert recursif.fichiers == [a, sous]
+    assert all(chemin.name != "c.ly" for chemin in recursif.fichiers)
+
+
+def test_collecter_partitions_dossier_sans_partition(tmp_path: Path) -> None:
+    dossier = tmp_path / "vide"
+    dossier.mkdir()
+    collecte = gp.collecter_partitions([dossier])
+    assert collecte.fichiers == []
+    assert collecte.ignores == [(dossier, "aucun fichier .ly éligible")]
+
+
+def test_collecter_partitions_extension_majuscule(tmp_path: Path) -> None:
+    fichier = _ecrire_source(tmp_path / "MAJUSCULE.LY", "c'1")
+    collecte = gp.collecter_partitions([fichier])
+    assert collecte.fichiers == [fichier]
+
+
+# -- mode lot CLI ----------------------------------------------------------
+
+
+def test_main_refuse_sortie_en_mode_lot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _ecrire_source(tmp_path / "a.ly", "c'1")
+    b = _ecrire_source(tmp_path / "b.ly", "d'1")
+    code = gp.main(
+        [str(a), str(b), "--sortie", str(tmp_path / "out-lilycore.ly")]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "--sortie" in err
+    assert not (tmp_path / "out-lilycore.ly").exists()
+
+
+def test_main_dossier_sans_partition(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dossier = tmp_path / "vide"
+    dossier.mkdir()
+    code = gp.main([str(dossier)])
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "aucun fichier .ly éligible" in err
+    assert "aucune partition" in err.lower()
+
+
+@besoin_lilypond
+def test_main_mode_lot_dossier_recursif(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    dossier = tmp_path / "lot"
+    sous = dossier / "sous"
+    a = _ecrire_source(dossier / "a.ly", "c'4 d'4 e'4 f'4")
+    b = _ecrire_source(sous / "b.ly", "g'4 a'4 b'4 c''4")
+    regles = _ecrire_regles_synthetiques(tmp_path)
+
+    code = gp.main(
+        [
+            str(dossier),
+            "--recursif",
+            "--regles",
+            str(regles),
+            "--no-compile",
+        ]
+    )
+    assert code == 0
+    sortie = capsys.readouterr().out
+    assert "Résumé du lot" in sortie
+    assert "Partitions traitées : 2" in sortie
+    assert "Résultat global : SUCCÈS" in sortie
+    assert (a.parent / "a-lilycore.ly").exists()
+    assert (b.parent / "b-lilycore.ly").exists()
+
+
+@besoin_lilypond
+def test_main_mode_lot_multi_fichiers(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    a = _ecrire_source(tmp_path / "a.ly", "c'4 d'4 e'4 f'4")
+    b = _ecrire_source(tmp_path / "b.ly", "g'4 a'4 b'4 c''4")
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    code = gp.main(
+        [str(a), str(b), "--regles", str(regles), "--no-compile"]
+    )
+    assert code == 0
+    sortie = capsys.readouterr().out
+    assert "=== [1/2] a.ly" in sortie
+    assert "=== [2/2] b.ly" in sortie
+    assert "Partitions traitées : 2" in sortie
+    assert (tmp_path / "a-lilycore.ly").exists()
+    assert (tmp_path / "b-lilycore.ly").exists()
+
+
+# ---------------------------------------------------------------------------
+# 9. Résolution unique de LilyPond 2.26.0+ et migration convert-ly
+# ---------------------------------------------------------------------------
+
+
+def _binaire(
+    chemin: str | Path,
+    version: tuple[int, ...] = (2, 26, 0),
+    texte: str = "2.26.0",
+    convert_ly: tuple[str, ...] = ("convert-ly",),
+) -> gp.BinaireLilyPond:
+    return gp.BinaireLilyPond(
+        lilypond=Path(chemin),
+        convert_ly=convert_ly,
+        version=version,
+        version_texte=texte,
+    )
+
+
+@pytest.fixture()
+def cache_lilypond_isole():
+    """Restaure le cache de résolution réel après un test qui le simule."""
+
+    binaire = gp._CACHE_LILYPOND
+    sondage = dict(gp._CACHE_SONDAGE)
+    yield
+    gp._CACHE_LILYPOND = binaire
+    gp._CACHE_SONDAGE.clear()
+    gp._CACHE_SONDAGE.update(sondage)
+
+
+def test_resoudre_lilypond_lilypond_bin_fichier(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    binaire = tmp_path / "lilypond.exe"
+    binaire.write_bytes(b"fake")
+    attendu = _binaire(binaire)
+    monkeypatch.setenv("LILYPOND_BIN", str(binaire))
+    monkeypatch.setattr(
+        gp,
+        "_sonder_binaire",
+        lambda chemin: attendu if Path(chemin) == binaire else None,
+    )
+    assert gp.resoudre_lilypond() == attendu
+
+
+def test_resoudre_lilypond_lilypond_bin_dossier(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    dossier = tmp_path / "LilyPond"
+    dossier.mkdir()
+    binaire = dossier / "lilypond.exe"
+    binaire.write_bytes(b"fake")
+    attendu = _binaire(binaire)
+    monkeypatch.setenv("LILYPOND_BIN", str(dossier))
+    monkeypatch.setattr(
+        gp,
+        "_sonder_binaire",
+        lambda chemin: attendu if Path(chemin) == binaire else None,
+    )
+    assert gp.resoudre_lilypond() == attendu
+
+
+def test_resoudre_lilypond_lilypond_bin_introuvable(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    monkeypatch.setenv("LILYPOND_BIN", str(tmp_path / "absent" / "lilypond.exe"))
+    with pytest.raises(RuntimeError, match="LILYPOND_BIN introuvable"):
+        gp.resoudre_lilypond()
+
+
+def test_resoudre_lilypond_lilypond_bin_trop_ancien(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    binaire = tmp_path / "lilypond.exe"
+    binaire.write_bytes(b"fake")
+    monkeypatch.setenv("LILYPOND_BIN", str(binaire))
+    monkeypatch.setattr(
+        gp,
+        "_sonder_binaire",
+        lambda _chemin: _binaire(binaire, (2, 24, 4), "2.24.4"),
+    )
+    with pytest.raises(RuntimeError) as info:
+        gp.resoudre_lilypond()
+    message = str(info.value)
+    assert "2.24.4" in message
+    assert "2.26.0" in message
+    assert "trop ancienne" in message
+
+
+def test_resoudre_lilypond_ignore_path_224_au_profit_du_repli(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    monkeypatch.delenv("LILYPOND_BIN", raising=False)
+    ancien = tmp_path / "path-224" / "lilypond.exe"
+    recent = tmp_path / "repli-226" / "lilypond.exe"
+    b_ancien = _binaire(ancien, (2, 24, 4), "2.24.4")
+    b_recent = _binaire(recent)
+    monkeypatch.setattr(
+        gp.shutil,
+        "which",
+        lambda nom: str(ancien) if nom == "lilypond" else None,
+    )
+    mapping = {str(Path(ancien)): b_ancien, str(Path(recent)): b_recent}
+    monkeypatch.setattr(
+        gp, "_sonder_binaire", lambda chemin: mapping.get(str(Path(chemin)))
+    )
+    monkeypatch.setattr(gp, "_chemins_registre_frescobaldi", lambda: [recent])
+    monkeypatch.setattr(gp, "_chemins_standards_windows", lambda: [])
+    assert gp.resoudre_lilypond() == b_recent
+
+
+def test_resoudre_lilypond_seule_version_ancienne_erreur_explicite(
+    tmp_path: Path, monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    monkeypatch.delenv("LILYPOND_BIN", raising=False)
+    ancien = tmp_path / "path-224" / "lilypond.exe"
+    monkeypatch.setattr(
+        gp.shutil,
+        "which",
+        lambda nom: str(ancien) if nom == "lilypond" else None,
+    )
+    monkeypatch.setattr(
+        gp,
+        "_sonder_binaire",
+        lambda chemin: (
+            _binaire(ancien, (2, 24, 4), "2.24.4")
+            if str(Path(chemin)) == str(Path(ancien))
+            else None
+        ),
+    )
+    monkeypatch.setattr(gp, "_chemins_registre_frescobaldi", lambda: [])
+    monkeypatch.setattr(gp, "_chemins_standards_windows", lambda: [])
+    with pytest.raises(RuntimeError) as info:
+        gp.resoudre_lilypond()
+    message = str(info.value)
+    assert "2.24.4" in message
+    assert "2.26.0" in message
+
+
+def test_resoudre_lilypond_aucune_installation(
+    monkeypatch, cache_lilypond_isole
+) -> None:
+    gp.reinitialiser_cache_lilypond()
+    monkeypatch.delenv("LILYPOND_BIN", raising=False)
+    monkeypatch.setattr(gp.shutil, "which", lambda _nom: None)
+    monkeypatch.setattr(gp, "_sonder_binaire", lambda _chemin: None)
+    monkeypatch.setattr(gp, "_chemins_registre_frescobaldi", lambda: [])
+    monkeypatch.setattr(gp, "_chemins_standards_windows", lambda: [])
+    with pytest.raises(RuntimeError) as info:
+        gp.resoudre_lilypond()
+    message = str(info.value)
+    assert "introuvable" in message
+    assert "2.26.0" in message
+
+
+def test_resoudre_convert_ly_script_python_voisin(tmp_path: Path) -> None:
+    binaire = tmp_path / "lilypond.exe"
+    script = tmp_path / "convert-ly.py"
+    python = tmp_path / "python.exe"
+    for fichier in (binaire, script, python):
+        fichier.write_bytes(b"fake")
+    assert gp.resoudre_convert_ly(binaire) == (str(python), str(script))
+
+
+def test_resoudre_convert_ly_binaire_natif(tmp_path: Path) -> None:
+    binaire = tmp_path / "lilypond.exe"
+    natif = tmp_path / "convert-ly.exe"
+    for fichier in (binaire, natif):
+        fichier.write_bytes(b"fake")
+    assert gp.resoudre_convert_ly(binaire) == (str(natif),)
+
+
+
+@pytest.mark.parametrize(
+    ("texte", "attendu"),
+    [
+        ("GNU LilyPond 2.24.4 (running Guile 2.2)", (2, 24, 4)),
+        ("LilyPond 2.26.0 (running Guile 3.0)", (2, 26, 0)),
+        ("2.25", (2, 25)),
+        ("aucune version ici", None),
+        ("", None),
+    ],
+)
+def test_parser_version_lilypond(
+    texte: str, attendu: tuple[int, ...] | None
+) -> None:
+    assert gp.parser_version_lilypond(texte) == attendu
+
+
+def test_lire_version_partition(tmp_path: Path) -> None:
+    normale = tmp_path / "normale.ly"
+    normale.write_text('\\version "2.24.4"\n{ c1 }\n', encoding="utf-8")
+    assert gp.lire_version_partition(normale) == (2, 24, 4)
+
+    courte = tmp_path / "courte.ly"
+    courte.write_text('\\version "2.26"\n{ c1 }\n', encoding="utf-8")
+    assert gp.lire_version_partition(courte) == (2, 26)
+
+    commentee = tmp_path / "commentee.ly"
+    commentee.write_text(
+        '% \\version "9.9.9"\n\\version "2.26.0"\n{ c1 }\n',
+        encoding="utf-8",
+    )
+    assert gp.lire_version_partition(commentee) == (2, 26, 0)
+
+    assert gp.lire_version_partition(tmp_path / "absente.ly") is None
+
+
+def test_migration_partition_deja_226_sans_convert_ly(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "moderne.ly"
+    source.write_text(
+        '\\version "2.26.0"\n\\score { \\new Staff { c\'1 } }\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        gp,
+        "_executer_convert_ly",
+        lambda *_a, **_k: pytest.fail("convert-ly ne doit pas être invoqué"),
+    )
+    migration = gp.migrer_partition(
+        source, binaire=_binaire(tmp_path / "lilypond.exe")
+    )
+    assert migration.convertie is False
+    assert migration.version_origine == "2.26.0"
+    assert migration.version_cible == "2.26.0"
+
+
+@besoin_lilypond
+def test_migration_froberger_216_reelle(tmp_path: Path) -> None:
+    avant = FROBERGER.read_bytes()
+    extraction = gp.extraire_evenements(FROBERGER, use_cache=True)
+    migration = extraction.migration
+    assert migration is not None
+    assert migration.convertie is True
+    assert migration.version_origine == "2.16.1"
+    assert migration.non_convertis == []
+    assert migration.avertissements == []
+    assert '\\bar ":..:"' in migration.texte
+    assert '\\bar ":|."' in migration.texte
+    assert '\\include "italiano.ly"' in migration.texte
+    assert FROBERGER.read_bytes() == avant
+    assert extraction.notes
+    assert extraction.avertissements == []
+
+    regles = gp.charger_regles(REGLES)
+    evenements, _ = gp.construire_evenements(extraction, regles)
+    bloc = gp.rendre_paroles(evenements, extraction)
+    sortie = gp.generer_lilycore(
+        FROBERGER,
+        tmp_path / "froberger-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=migration.texte,
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.code_retour == 0
+    assert not compilation.glyphe_manquant
+    assert compilation.pdf is not None and compilation.pdf.exists()
+
+
+SOURCES_ANCIENNES = {
+    "2.14": r"""\version "2.14.0"
+\score {
+  \new Staff {
+    \time 4/4
+    \times 2/3 { c'4 d' e' }
+    f'4 g'4 |
+    \override Staff.NoteCollision #'merge-differently-dotted = ##t
+    c''1 |
+  }
+  \layout { }
+}
+""",
+    "2.18": r"""\version "2.18.0"
+\score {
+  \new Staff {
+    \time 4/4
+    \set Score.tempoWholesPerMinute = #(ly:make-moment 80 4)
+    c'4 d' e' f' |
+    g'1 |
+  }
+  \layout { }
+}
+""",
+    "2.24": r"""\version "2.24.0"
+\score {
+  \new Staff {
+    \time 4/4
+    \set Timing.measureLength = #(ly:make-moment 5/8)
+    c'8 d' e' f' g' |
+    \set Timing.measureLength = #(ly:make-moment 4/4)
+    a'4 b' c'' d'' |
+  }
+  \layout { }
+}
+""",
+}
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("version", sorted(SOURCES_ANCIENNES))
+def test_migration_partitions_anciennes_synthetiques(
+    tmp_path: Path, version: str
+) -> None:
+    texte = SOURCES_ANCIENNES[version]
+    source = tmp_path / f"ancienne-{version}.ly"
+    source.write_text(texte, encoding="utf-8")
+
+    migration = gp.migrer_partition(source)
+    assert migration.convertie is True
+    assert migration.version_origine == f"{version}.0"
+    assert source.read_text(encoding="utf-8") == texte
+
+    extraction = gp._executer_extraction(
+        source, migration, gp.resoudre_lilypond(), False
+    )
+    assert extraction.notes
+    regles = gp.charger_regles(_ecrire_regles_synthetiques(tmp_path))
+    evenements, _ = gp.construire_evenements(extraction, regles)
+    bloc = gp.rendre_paroles(evenements, extraction)
+    sortie = gp.generer_lilycore(
+        source,
+        tmp_path / f"ancienne-{version}-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=migration.texte,
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert compilation.pdf is not None and compilation.pdf.exists()
+
+
+@besoin_lilypond
+@pytest.mark.parametrize("exemple", [ALLEMANDE, PRELUDE8], ids=["allemande", "prelude8"])
+def test_migration_sans_version_exemples_anciens(
+    tmp_path: Path, exemple: Path
+) -> None:
+    avant = exemple.read_bytes()
+    migration = gp.migrer_partition(exemple)
+    assert migration.version_origine is None
+    assert migration.version_estimee == "2.14.0"
+    assert migration.convertie is True
+    assert migration.avertissements == []
+    assert migration.non_convertis == []
+    assert exemple.read_bytes() == avant
+
+    extraction = gp._executer_extraction(
+        exemple, migration, gp.resoudre_lilypond(), True
+    )
+    assert extraction.notes
+    regles = gp.charger_regles(REGLES)
+    evenements, _ = gp.construire_evenements(extraction, regles)
+    bloc = gp.rendre_paroles(evenements, extraction)
+    sortie = gp.generer_lilycore(
+        exemple,
+        tmp_path / f"{exemple.stem}-sans-version-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=migration.texte,
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+
+
+@besoin_lilypond
+def test_migration_sans_version_synthetique_ancienne(tmp_path: Path) -> None:
+    texte = r"""\score {
+  \new Staff {
+    \time 4/4
+    \times 2/3 { c'4 d' e' }
+    f'4 g'4 |
+  }
+}
+"""
+    source = tmp_path / "sans-version-ancienne.ly"
+    source.write_text(texte, encoding="utf-8")
+    migration = gp.migrer_partition(source)
+    assert migration.version_origine is None
+    assert migration.version_estimee == "2.14.0"
+    assert migration.convertie is True
+    assert migration.avertissements == []
+    assert source.read_text(encoding="utf-8") == texte
+
+    resultat = gp.traiter_fichier(
+        source,
+        sortie_path=tmp_path / "sans-version-ancienne-lilycore.ly",
+        compiler=True,
+        use_cache=False,
+    )
+    assert resultat.code == 0, resultat.erreur
+    assert resultat.compilation is not None
+    assert resultat.compilation.ok
+    assert resultat.compilation.pdf is not None
+
+
+@besoin_lilypond
+def test_partition_moderne_sans_version_relative_hauteurs_exactes(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "moderne-relative.ly"
+    source.write_text(
+        "\\score { \\new Staff { \\relative { c''4 d e f } } }\n",
+        encoding="utf-8",
+    )
+    migration = gp.migrer_partition(source)
+    assert migration.version_origine is None
+    assert migration.convertie is False
+
+    extraction = gp.extraire_evenements(source, use_cache=False)
+    assert [note.midi for note in extraction.notes] == [72, 74, 76, 77]
+
+
+@besoin_lilypond
+def test_repli_auto_sans_version_apres_echec_extraction(
+    tmp_path: Path, monkeypatch
+) -> None:
+    source = tmp_path / "repli.ly"
+    source.write_text(
+        "\\score { \\new Staff { \\relative { c''4 d e f } } }\n",
+        encoding="utf-8",
+    )
+    appels: list[str | None] = []
+    original = gp._executer_extraction
+
+    def faux(chemin, migration, binaire, use_cache):
+        appels.append(migration.version_estimee)
+        if len(appels) == 1:
+            raise RuntimeError("échec simulé de l'extraction initiale")
+        return original(chemin, migration, binaire, use_cache)
+
+    monkeypatch.setattr(gp, "_executer_extraction", faux)
+    extraction = gp.extraire_evenements(source, use_cache=False)
+
+    assert appels == [None, "2.18.0"]
+    assert extraction.migration is not None
+    assert extraction.migration.convertie is True
+    assert [note.midi for note in extraction.notes] == [72, 74, 76, 77]
+
+
+@besoin_lilypond
+def test_includes_imbriques_convertis_et_fichiers_intacts(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "parts" / "sub").mkdir(parents=True)
+    parent = tmp_path / "parent.ly"
+    part = tmp_path / "parts" / "part.ily"
+    leaf = tmp_path / "parts" / "sub" / "leaf.ily"
+    parent.write_text(
+        r"""\version "2.16.1"
+\include "parts/part.ily"
+\score {
+  \new Staff { \musicA \musicB }
+  \layout { }
+}
+""",
+        encoding="utf-8",
+    )
+    part.write_text(
+        r"""\include "sub/leaf.ily"
+musicA = { \time 4/4 c'4 d' e' f' | }
+""",
+        encoding="utf-8",
+    )
+    leaf.write_text(
+        r"""musicB = { \override Staff.NoteCollision #'merge-differently-dotted = ##t g'4 a' b' c'' | }
+""",
+        encoding="utf-8",
+    )
+    avant = {chemin: chemin.read_bytes() for chemin in (part, leaf)}
+
+    extraction = gp.extraire_evenements(parent, use_cache=False)
+    migration = extraction.migration
+    assert migration is not None and migration.convertie is True
+    assert migration.non_convertis == []
+    assert migration.avertissements == []
+    assert "Début inclusion convertie" in migration.texte
+    assert "Staff.NoteCollision.merge-differently-dotted" in migration.texte
+    convertis = {Path(chemin).name for chemin in migration.fichiers_convertis}
+    assert {"part.ily", "leaf.ily"} <= convertis
+    for chemin, contenu in avant.items():
+        assert chemin.read_bytes() == contenu
+
+    regles = gp.charger_regles(_ecrire_regles_synthetiques(tmp_path))
+    evenements, _ = gp.construire_evenements(extraction, regles)
+    bloc = gp.rendre_paroles(evenements, extraction)
+    sortie = gp.generer_lilycore(
+        parent,
+        tmp_path / "parent-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=migration.texte,
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert compilation.pdf is not None and compilation.pdf.exists()
+
+
+def test_include_natif_conserve_et_include_commente_ignore(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "native.ly"
+    source.write_text(
+        '\\version "2.26.0"\n'
+        '\\include "italiano.ly"\n'
+        '% \\include "absent.ily"\n'
+        "\\score { }\n",
+        encoding="utf-8",
+    )
+    migration = gp.migrer_partition(
+        source, binaire=_binaire(tmp_path / "lilypond.exe")
+    )
+    assert '\\include "italiano.ly"' in migration.texte
+    assert '% \\include "absent.ily"' in migration.texte
+    assert migration.avertissements == []
+
+
+def test_cycle_inclusions_borne_et_signale(tmp_path: Path) -> None:
+    a = tmp_path / "a.ily"
+    b = tmp_path / "b.ily"
+    parent = tmp_path / "cycle.ly"
+    a.write_text('\\include "b.ily"\n', encoding="utf-8")
+    b.write_text('\\include "a.ily"\n', encoding="utf-8")
+    parent.write_text(
+        '\\version "2.26.0"\n\\include "a.ily"\n\\score { }\n',
+        encoding="utf-8",
+    )
+    migration = gp.migrer_partition(
+        parent, binaire=_binaire(tmp_path / "lilypond.exe")
+    )
+    assert any(
+        "cycle d'inclusion" in message for message in migration.avertissements
+    )
+
+
+@besoin_lilypond
+def test_cache_invalide_quand_include_local_change(tmp_path: Path) -> None:
+    parent = tmp_path / "cache-parent.ly"
+    part = tmp_path / "cache-part.ily"
+    parent.write_text(
+        '\\version "2.26.0"\n'
+        '\\include "cache-part.ily"\n'
+        "\\score { \\new Staff { \\music } }\n",
+        encoding="utf-8",
+    )
+    part.write_text(
+        "music = { \\time 4/4 c'4 d' e' f' | }\n",
+        encoding="utf-8",
+    )
+
+    premiere = gp.extraire_evenements(parent, use_cache=False)
+    assert premiere.cache_utilise is False
+    assert len(premiere.notes) == 4
+
+    seconde = gp.extraire_evenements(parent, use_cache=True)
+    assert seconde.cache_utilise is True
+
+    part.write_text(
+        "music = { \\time 4/4 c'4 d' e' f' | g'1 | }\n",
+        encoding="utf-8",
+    )
+    troisieme = gp.extraire_evenements(parent, use_cache=True)
+    assert troisieme.cache_utilise is False
+    assert len(troisieme.notes) == 5
+
+
+@besoin_lilypond
+def test_conversion_not_smart_non_bloquante_et_rapport(tmp_path: Path) -> None:
+    source = tmp_path / "subdivide.ly"
+    source.write_text(
+        r"""\version "2.18.0"
+\score { \new Staff { \time 4/4 \set subdivideBeams = ##t c'8 d' e' f' g' a' b' c'' | } }
+""",
+        encoding="utf-8",
+    )
+    extraction = gp.extraire_evenements(source, use_cache=False)
+    migration = extraction.migration
+    assert migration is not None and migration.convertie is True
+    assert migration.non_convertis == ["subdivideBeams"]
+    assert not any(
+        message and all(caractere in "0123456789., " for caractere in message)
+        for message in migration.avertissements
+    )
+
+    regles = gp.charger_regles(REGLES)
+    evenements, fin = gp.construire_evenements(extraction, regles)
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        source,
+        evenements,
+        None,
+        tmp_path / "subdivide-lilycore.ly",
+        fin,
+    )
+    assert "Not smart enough to convert subdivideBeams" in rapport
+
+    bloc = gp.rendre_paroles(evenements, extraction)
+    sortie = gp.generer_lilycore(
+        source,
+        tmp_path / "subdivide-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=migration.texte,
+    )
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+
+
+@besoin_lilypond
+def test_erreur_extraction_prefixee_par_diagnostic_migration(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "fatal.ly"
+    source.write_text(
+        r"""\version "2.18.0"
+\score { \new Staff { \set subdivideBeams = ##t c'4 \commandeInexistante } }
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError) as info:
+        gp.extraire_evenements(source, use_cache=False)
+    message = str(info.value)
+    assert message.startswith("Diagnostic de migration (convert-ly) :")
+    assert "subdivideBeams" in message
+
+
+
+def test_parser_diagnostics_convert_ly_filtre_progression() -> None:
+    stderr = "\n".join(
+        [
+            "convert-ly.py (GNU LilyPond) 2.26.0",
+            "convert-ly.py: Processing `C:\\tmp\\piece.ly'...",
+            "2.16.1, 2.18.2, 2.20.0, 2.22.0, 2.24.0",
+            "convert-ly.py: Applying conversion: 2.16.1, 2.18.2",
+            "convert-ly.py: Attempting conversion from 2.16.1 to 2.26.0",
+            "Not smart enough to convert subdivideBeams.",
+            "warning: construction douteuse",
+            "convert-ly.py: There were 2 errors.",
+            "Error while converting to 2.20.0",
+        ]
+    )
+    non_convertis, avertissements, partielle = (
+        gp._parser_diagnostics_convert_ly(stderr)
+    )
+    assert non_convertis == ["subdivideBeams"]
+    assert avertissements == ["warning: construction douteuse"]
+    assert partielle is True
+
+
+def test_parser_diagnostics_convert_ly_conversion_propre() -> None:
+    stderr = "\n".join(
+        [
+            "convert-ly.py (GNU LilyPond) 2.26.0",
+            "convert-ly.py: Processing `piece.ly'...",
+            "2.16.1, 2.18.2",
+            "convert-ly.py: Applying conversion: 2.16.1, 2.18.2",
+        ]
+    )
+    assert gp._parser_diagnostics_convert_ly(stderr) == ([], [], False)
+
+
+@besoin_lilypond
+def test_version_future_diagnostic_sans_lilypond_cli(tmp_path: Path) -> None:
+    source = tmp_path / "future.ly"
+    source.write_text(
+        '\\version "2.30.0"\n\\score { \\new Staff { c\'1 } }\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(RuntimeError) as info:
+        gp.extraire_evenements(source, use_cache=False)
+    message = str(info.value)
+    assert "Version requise par la partition : 2.30.0" in message
+    assert "--lilypond" not in message
+
+
+def test_cli_refuse_option_lilypond(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        gp.main([str(ALLEMANDE), "--lilypond", "x"])
+    assert "--lilypond" in capsys.readouterr().err
+
+
+# ---------------------------------------------------------------------------
+# 10. Injection \new Lyrics dans \score et idempotence
+# ---------------------------------------------------------------------------
+
+EXTRACTEUR_LY = RACINE_LILY / "extract_events.ly"
+SAD_PAVEN = RACINE_LILY / "docs" / "exemple" / "sad paven.ly"
+
+BLOC_SIMPLE = (
+    gp.ENTETE_GENERE[0]
+    + "\n"
+    + gp.ENTETE_GENERE[1]
+    + "\n"
+    + "parolesAuto = \\lyricmode {\n"
+    + '  "L"1\n'
+    + "}\n"
+)
+
+SOURCE_MUSICXML = r"""\version "2.24.4"
+\score {
+  <<
+    \new PianoStaff <<
+      \context Staff = "1" <<
+        \time 4/4
+        c'4\< d'4 e'4\! f'4 |
+        g'4\> a'4 b'4 c''4\! |
+        c''4-> d''4 <c' e'>->2 |
+        #(< 1 2)
+        r1 |
+      >>
+      \context Staff = "2" <<
+        \clef bass
+        \time 4/4
+        c4 d e f |
+        g, a, b, c |
+        c1 |
+        r1 |
+      >>
+    >>
+  >>
+  \layout {}
+}
+"""
+
+
+def _positions_ordonnees(texte: str, *motifs: str) -> list[int]:
+    positions: list[int] = []
+    for motif in motifs:
+        position = texte.find(motif)
+        assert position >= 0, f"motif absent : {motif!r}"
+        positions.append(position)
+    return positions
+
+
+@besoin_lilypond
+def test_injection_new_lyrics_pianostaff_musicxml(tmp_path: Path) -> None:
+    source = tmp_path / "musicxml.ly"
+    source.write_text(SOURCE_MUSICXML, encoding="utf-8")
+    regles = gp.charger_regles(REGLES)
+    extraction = gp.extraire_evenements(source, use_cache=False)
+    evenements, _ = gp.construire_evenements(extraction, regles)
+    bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
+    sortie = gp.generer_lilycore(
+        source,
+        tmp_path / "musicxml-lilycore.ly",
+        bloc,
+        extraction.version,
+        texte_source=(
+            extraction.migration.texte
+            if extraction.migration is not None
+            else None
+        ),
+    )
+
+    texte = sortie.read_text(encoding="utf-8")
+
+    positions = _positions_ordonnees(
+        texte,
+        'Staff = "1"',
+        "\\new Lyrics { \\parolesAuto }",
+        'Staff = "2"',
+    )
+    assert positions == sorted(positions), texte
+    assert texte.count("\\new Lyrics { \\parolesAuto }") == 1
+
+    compilation = gp.compiler_partition(sortie)
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+
+
+def test_injection_new_lyrics_structures_variees(tmp_path: Path) -> None:
+    # GrandStaff : paroles entre les deux portées.
+    grand = tmp_path / "grand.ly"
+    grand.write_text(
+        '\\version "2.24.4"\n'
+        "\\score {\n  \\new GrandStaff <<\n"
+        '    \\new Staff = "up" { c\'1 }\n'
+        '    \\new Staff = "down" { c1 }\n'
+        "  >>\n}\n",
+        encoding="utf-8",
+    )
+    sortie_grand = gp.generer_lilycore(
+        grand, tmp_path / "grand-lilycore.ly", BLOC_SIMPLE, "2.24.4"
+    )
+    texte_grand = sortie_grand.read_text(encoding="utf-8")
+    positions = _positions_ordonnees(
+        texte_grand,
+        '\\new Staff = "up"',
+        "\\new Lyrics { \\parolesAuto }",
+        '\\new Staff = "down"',
+    )
+    assert positions == sorted(positions), texte_grand
+
+    # Deux portées dans un <<...>> sans PianoStaff : même insertion centrale.
+    deux = tmp_path / "deux.ly"
+    deux.write_text(
+        '\\version "2.24.4"\n'
+        "\\score {\n  <<\n"
+        '    \\new Staff = "a" { c\'1 }\n'
+        '    \\new Staff = "b" { c1 }\n'
+        "  >>\n}\n",
+        encoding="utf-8",
+    )
+    texte_deux = gp.generer_lilycore(
+        deux, tmp_path / "deux-lilycore.ly", BLOC_SIMPLE, "2.24.4"
+    ).read_text(encoding="utf-8")
+    positions = _positions_ordonnees(
+        texte_deux,
+        '\\new Staff = "a"',
+        "\\new Lyrics { \\parolesAuto }",
+        '\\new Staff = "b"',
+    )
+    assert positions == sorted(positions), texte_deux
+
+    # Portée unique : expression enveloppée dans << ... >>, \layout préservé.
+    unique = tmp_path / "unique.ly"
+    unique.write_text(
+        '\\version "2.24.4"\n'
+        "\\score {\n  \\new Staff { c'1 }\n  \\layout {}\n}\n",
+        encoding="utf-8",
+    )
+    texte_unique = gp.generer_lilycore(
+        unique, tmp_path / "unique-lilycore.ly", BLOC_SIMPLE, "2.24.4"
+    ).read_text(encoding="utf-8")
+    assert "<< \\new Staff { c'1 } \\new Lyrics { \\parolesAuto } >>" in texte_unique
+    assert texte_unique.count("\\layout {}") == 1
+
+    # \score commenté : ignoré, aucun \new Lyrics injecté.
+    commente = tmp_path / "commente.ly"
+    commente.write_text(
+        '\\version "2.24.4"\n% \\score { \\new Staff { c\'1 } }\n',
+        encoding="utf-8",
+    )
+    texte_commente = gp.generer_lilycore(
+        commente, tmp_path / "commente-lilycore.ly", BLOC_SIMPLE, "2.24.4"
+    ).read_text(encoding="utf-8")
+    assert "\\new Lyrics" not in texte_commente
+    assert "% \\score {" in texte_commente
+    assert "parolesAuto = \\lyricmode" in texte_commente
+
+
+def _idempotence(source_texte: str, tmp_path: Path, nom: str) -> str:
+    source = tmp_path / f"{nom}.ly"
+    source.write_text(source_texte, encoding="utf-8")
+    sortie1 = gp.generer_lilycore(
+        source, tmp_path / f"{nom}-lilycore.ly", BLOC_SIMPLE, "2.24.4"
+    )
+    texte1 = sortie1.read_text(encoding="utf-8")
+    sortie2 = gp.generer_lilycore(
+        sortie1, tmp_path / f"{nom}-lilycore-2.ly", BLOC_SIMPLE, "2.24.4"
+    )
+    texte2 = sortie2.read_text(encoding="utf-8")
+
+    assert texte2 == texte1
+    assert texte2.count("parolesAuto = \\lyricmode") == 1
+    assert texte2.count("\\new Lyrics { \\parolesAuto }") == 1
+    assert texte2.count("% Généré automatiquement") == 1
+    return texte2
+
+
+def test_idempotence_pianostaff_et_portee_unique(tmp_path: Path) -> None:
+    piano = (
+        '\\version "2.24.4"\n'
+        "\\score {\n  <<\n    \\new PianoStaff <<\n"
+        '      \\context Staff = "1" { c\'1 }\n'
+        '      \\context Staff = "2" { c1 }\n'
+        "    >>\n  >>\n}\n"
+    )
+    _idempotence(piano, tmp_path, "piano")
+
+    unique = (
+        '\\version "2.24.4"\n'
+        "\\score {\n  \\new Staff { c'1 }\n  \\layout {}\n}\n"
+    )
+    texte = _idempotence(unique, tmp_path, "portee-unique")
+    assert "\\layout {}" in texte
+
+
+@besoin_lilypond
+def test_idempotence_allemande(
+    tmp_path: Path,
+    extraction_reference: gp.Extraction,
+    regles_reference: gp.Regles,
+) -> None:
+    evenements, _ = gp.construire_evenements(
+        extraction_reference, regles_reference
+    )
+    bloc = gp.rendre_paroles(evenements, extraction_reference, "parolesAuto")
+    sortie1 = gp.generer_lilycore(
+        ALLEMANDE,
+        tmp_path / "allemande-lilycore.ly",
+        bloc,
+        extraction_reference.version,
+        texte_source=(
+            extraction_reference.migration.texte
+            if extraction_reference.migration is not None
+            else None
+        ),
+    )
+
+    texte1 = sortie1.read_text(encoding="utf-8")
+    sortie2 = gp.generer_lilycore(
+        sortie1,
+        tmp_path / "allemande-lilycore-2.ly",
+        bloc,
+        extraction_reference.version,
+    )
+    texte2 = sortie2.read_text(encoding="utf-8")
+
+    assert texte2 == texte1
+    assert texte1.count("parolesAuto = \\lyricmode") == 1
+    assert texte1.count("\\new Lyrics { \\parolesAuto }") == 1
+    assert texte1.count("% Généré automatiquement") == 1
+    assert "parolesHaut" not in texte1
+
+
+@besoin_lilypond
+def test_injection_sad_paven_226(tmp_path: Path) -> None:
+    sortie = tmp_path / "sad-paven-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        SAD_PAVEN,
+        sortie_path=sortie,
+        compiler=True,
+        use_cache=False,
+    )
+
+    assert resultat.code == 0, resultat.erreur
+    assert resultat.compilation is not None and resultat.compilation.ok
+    assert not resultat.compilation.barcheck
+    assert resultat.pdf is not None and resultat.pdf.exists()
+
+    texte = sortie.read_text(encoding="utf-8")
+    assert texte.count("\\new Lyrics { \\parolesAuto }") == 1
+    positions = _positions_ordonnees(
+        texte,
+        'Staff = "1"',
+        "\\new Lyrics { \\parolesAuto }",
+        'Staff = "2"',
+    )
+    assert positions == sorted(positions), texte
+
+
+# ---------------------------------------------------------------------------
+# 11. extract_events.ly : résolution (lily) et liaisons multiples
+# ---------------------------------------------------------------------------
+
+
+def test_extract_events_resolution_et_liaisons() -> None:
+    texte = EXTRACTEUR_LY.read_text(encoding="utf-8")
+
+    # Résolution de durée statique 2.26.0 : plus aucune introspection
+    # dynamique inter-versions ni ancienne propriété d'armure.
+    assert "ly:duration->number" in texte
+    assert "resolve-module" not in texte
+    assert "(module-defined? (current-module)" not in texte
+    assert "ly:duration-length" not in texte
+    assert "ly:length" not in texte
+    assert "timeSignatureFraction" not in texte
+
+    debut_score = texte.index("(define (extract-score-engraver")
+    debut_voice = texte.index("(define (extract-voice-engraver")
+    score = texte[debut_score:debut_voice]
+    voice = texte[debut_voice:]
+
+    assert "extract-resolve-ties!" in score
+    assert "extract-resolve-ties!" not in voice
+
+    finalize = score[score.index("((finalize trans)"):]
+    assert "ly:moment?" in finalize
+
+
+
+SOURCE_LIAISONS_MULTI_VOIX = r"""\version "2.24.4"
+\score {
+  <<
+    \new Staff <<
+      \time 4/4
+      \new Voice = "a" {
+        \voiceOne
+        c''4 ~ c''4 d''2 |
+      }
+      \new Voice = "b" {
+        \voiceTwo
+        e'4 ~ e'4 f'2 |
+      }
+    >>
+  >>
+  \layout {}
+}
+"""
+
+
+def _verifier_liaisons_multi_voix(extraction: gp.Extraction) -> None:
+    liees = [note for note in extraction.notes if note.tied]
+    assert len(liees) == 2
+    assert sorted(note.midi for note in liees) == [64, 72]
+    assert not any("ly:length" in message for message in extraction.avertissements)
+    assert not any(
+        "deprecat" in message.lower() for message in extraction.avertissements
+    )
+
+
+@besoin_lilypond
+def test_extraction_liaisons_multi_voix(tmp_path: Path) -> None:
+    source = tmp_path / "liaisons.ly"
+    source.write_text(SOURCE_LIAISONS_MULTI_VOIX, encoding="utf-8")
+    extraction = gp.extraire_evenements(source, use_cache=False)
+    _verifier_liaisons_multi_voix(extraction)
+
+
+
+# ---------------------------------------------------------------------------
+# 12. Inversion des symboles selon l'armure
+# ---------------------------------------------------------------------------
+
+ARMURE_RE_MINEUR = {6: Fraction(-1, 2)}
+GAMME_NATURELLE = {60, 62, 64, 65, 67, 69, 71}
+
+
+def test_inversion_symboles_c_majeur_et_re_mineur(
+    regles_reference: gp.Regles,
+) -> None:
+    symboles = regles_reference.symboles
+    la_diese = note_avec_armure(58, 5, -1, Fraction(1, 2))
+    si_bemol = note_avec_armure(58, 6, -1, Fraction(-1, 2))
+    si_naturel = note_avec_armure(59, 6, -1)
+
+    # Do majeur : aucune altération, correspondance brute.
+    assert gp._midi_effectif(la_diese, True) == 58
+    assert gp._symbole(la_diese, regles_reference) == symboles[58]
+    assert gp._symbole(si_bemol, regles_reference) == symboles[58]
+    assert gp._symbole(si_naturel, regles_reference) == symboles[59]
+
+    # Ré mineur (inversion par défaut) : sib3 (58) <-> si3 (59).
+    for une_note in (la_diese, si_bemol, si_naturel):
+        une_note.key_alts = dict(ARMURE_RE_MINEUR)
+    assert gp._midi_effectif(la_diese, True) == 59
+    assert gp._midi_effectif(si_bemol, True) == 59
+    assert gp._midi_effectif(si_naturel, True) == 58
+    assert gp._symbole(la_diese, regles_reference) == symboles[59]
+    assert gp._symbole(si_bemol, regles_reference) == symboles[59]
+    assert gp._symbole(si_naturel, regles_reference) == symboles[58]
+
+    # Les autres degrés conservent leur symbole brut.
+    for une_note in (
+        note_avec_armure(57, 5, -1, key_alts=ARMURE_RE_MINEUR),
+        note_avec_armure(60, 0, 0, key_alts=ARMURE_RE_MINEUR),
+        note_avec_armure(62, 1, 0, key_alts=ARMURE_RE_MINEUR),
+    ):
+        assert gp._midi_effectif(une_note, True) == une_note.midi
+
+    # Inversion désactivée : correspondance brute.
+    assert gp._symbole(si_bemol, regles_reference, inverser_armure=False) == (
+        symboles[58]
+    )
+    assert gp._symbole(si_naturel, regles_reference, inverser_armure=False) == (
+        symboles[59]
+    )
+
+
+def test_inversion_toutes_octaves_re_mineur(regles_reference: gp.Regles) -> None:
+    symboles = regles_reference.symboles
+    for octave in (1, 2, 3, 4, 5):
+        si_bemol = 12 * (octave + 1) + 10
+        si_naturel = si_bemol + 1
+        assert gp.midi_symbole_armure(si_bemol, ARMURE_RE_MINEUR) == si_naturel
+        assert gp.midi_symbole_armure(si_naturel, ARMURE_RE_MINEUR) == si_bemol
+
+        note_bemol = note_avec_armure(
+            si_bemol,
+            6,
+            octave - 4,
+            Fraction(-1, 2),
+            key_alts=ARMURE_RE_MINEUR,
+        )
+        note_naturelle = note_avec_armure(
+            si_naturel, 6, octave - 4, Fraction(0), key_alts=ARMURE_RE_MINEUR
+        )
+        assert gp._symbole(note_bemol, regles_reference) == symboles[si_naturel]
+        assert gp._symbole(note_naturelle, regles_reference) == symboles[si_bemol]
+
+
+def test_inversion_armures_dieses() -> None:
+    sol_majeur = {3: Fraction(1, 2)}
+    assert gp.midi_symbole_armure(66, sol_majeur) == 65
+    assert gp.midi_symbole_armure(65, sol_majeur) == 66
+
+    re_majeur = {3: Fraction(1, 2), 0: Fraction(1, 2)}
+    assert gp.midi_symbole_armure(66, re_majeur) == 65
+    assert gp.midi_symbole_armure(65, re_majeur) == 66
+    assert gp.midi_symbole_armure(61, re_majeur) == 60
+    assert gp.midi_symbole_armure(60, re_majeur) == 61
+
+
+ARMURES_6_7_ALTERATIONS: dict[str, tuple[dict[int, Fraction], tuple[int, ...]]] = {
+    "Fa# majeur": (
+        {
+            3: Fraction(1, 2),
+            0: Fraction(1, 2),
+            4: Fraction(1, 2),
+            1: Fraction(1, 2),
+            5: Fraction(1, 2),
+            2: Fraction(1, 2),
+        },
+        (66, 68, 70, 71, 61, 63, 65),
+    ),
+    "Do# majeur": (
+        {
+            3: Fraction(1, 2),
+            0: Fraction(1, 2),
+            4: Fraction(1, 2),
+            1: Fraction(1, 2),
+            5: Fraction(1, 2),
+            2: Fraction(1, 2),
+            6: Fraction(1, 2),
+        },
+        (61, 63, 65, 66, 68, 70, 72),
+    ),
+    "Solb majeur": (
+        {
+            6: Fraction(-1, 2),
+            2: Fraction(-1, 2),
+            5: Fraction(-1, 2),
+            1: Fraction(-1, 2),
+            4: Fraction(-1, 2),
+            0: Fraction(-1, 2),
+        },
+        (66, 68, 70, 59, 61, 63, 65),
+    ),
+    "Dob majeur": (
+        {
+            6: Fraction(-1, 2),
+            2: Fraction(-1, 2),
+            5: Fraction(-1, 2),
+            1: Fraction(-1, 2),
+            4: Fraction(-1, 2),
+            0: Fraction(-1, 2),
+            3: Fraction(-1, 2),
+        },
+        (59, 61, 63, 64, 66, 68, 70),
+    ),
+}
+
+
+def test_inversion_armures_6_et_7_alterations() -> None:
+    for nom, (armure, gamme) in ARMURES_6_7_ALTERATIONS.items():
+        valeurs = [gp.midi_symbole_armure(midi, armure) for midi in range(60, 72)]
+        assert len(set(valeurs)) == 12, nom
+        assert {
+            gp.midi_symbole_armure(midi, armure) for midi in gamme
+        } == GAMME_NATURELLE, nom
+
+    # Exemples explicites du degré altéré (Fa# majeur / Solb majeur).
+    fa_diese = ARMURES_6_7_ALTERATIONS["Fa# majeur"][0]
+    assert gp.midi_symbole_armure(66, fa_diese) == 65  # fa# -> fa
+    assert gp.midi_symbole_armure(65, fa_diese) == 64  # mi# -> mi
+    assert gp.midi_symbole_armure(64, fa_diese) == 66  # mi  -> fa#
+
+    sol_bemol = ARMURES_6_7_ALTERATIONS["Solb majeur"][0]
+    assert gp.midi_symbole_armure(70, sol_bemol) == 71  # sib -> si
+    assert gp.midi_symbole_armure(59, sol_bemol) == 60  # dob -> do
+    assert gp.midi_symbole_armure(60, sol_bemol) == 58  # do  -> sib (sib3)
+
+
+SOURCE_CHANGEMENT_ARMURE = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \time 4/4
+    \key c \major
+    c'4 d'4 e'4 f'4 |
+    \key d \minor
+    b4 bes4 a4 g4 |
+    \key g \major
+    f'4 fis'4 g'4 a'4 |
+  }
+}
+"""
+
+
+@besoin_lilypond
+def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
+    regles = gp.charger_regles(REGLES)
+    symboles = regles.symboles
+
+    _, _, compilation, bloc_inverse, _ = _generer_et_compiler(
+        tmp_path,
+        "armure_inversee",
+        SOURCE_CHANGEMENT_ARMURE,
+        regles_path=REGLES,
+        inverser_armure=True,
+    )
+    _, _, compilation_brute, bloc_brut, _ = _generer_et_compiler(
+        tmp_path,
+        "armure_brute",
+        SOURCE_CHANGEMENT_ARMURE,
+        regles_path=REGLES,
+        inverser_armure=False,
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert compilation_brute.ok, compilation_brute.sortie
+    assert not compilation_brute.barcheck
+
+    # Do majeur : aucune altération, identique dans les deux modes.
+    do_majeur = (
+        f'"{symboles[60]}"4 "{symboles[62]}"4 '
+        f'"{symboles[64]}"4 "{symboles[65]}"4'
+    )
+    assert do_majeur in bloc_inverse
+    assert do_majeur in bloc_brut
+
+    # Ré mineur : sib3 (58) <-> si3 (59) sous inversion.
+    assert f'"{symboles[58]}"4 "{symboles[59]}"4' in bloc_inverse
+    assert f'"{symboles[59]}"4 "{symboles[58]}"4' in bloc_brut
+
+    # Sol majeur : fa <-> fa# sous inversion.
+    assert f'"{symboles[66]}"4 "{symboles[65]}"4' in bloc_inverse
+    assert f'"{symboles[65]}"4 "{symboles[66]}"4' in bloc_brut
+
+
+SOURCE_CLI_RE_MINEUR = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \key d \minor
+    \time 4/4
+    b4 bes4 r2 |
+  }
+}
+"""
+
+
+@besoin_lilypond
+def test_cli_inversion_armure(tmp_path: Path) -> None:
+    source = tmp_path / "re-mineur.ly"
+    source.write_text(SOURCE_CLI_RE_MINEUR, encoding="utf-8")
+    symboles = gp.charger_regles(REGLES).symboles
+
+    defaut = tmp_path / "defaut-lilycore.ly"
+    brut = tmp_path / "brut-lilycore.ly"
+    assert (
+        gp.main(
+            [
+                str(source),
+                "--regles",
+                str(REGLES),
+                "--sortie",
+                str(defaut),
+                "--no-compile",
+            ]
+        )
+        == 0
+    )
+    assert (
+        gp.main(
+            [
+                str(source),
+                "--regles",
+                str(REGLES),
+                "--sortie",
+                str(brut),
+                "--no-compile",
+                "--no-inverser-armure",
+            ]
+        )
+        == 0
+    )
+
+    texte_defaut = defaut.read_text(encoding="utf-8")
+    texte_brut = brut.read_text(encoding="utf-8")
+    assert f'"{symboles[58]}"4 "{symboles[59]}"4' in texte_defaut
+    assert f'"{symboles[59]}"4 "{symboles[58]}"4' in texte_brut
+
+
+SOURCE_GRACE_RE_MINEUR = r"""\version "2.24.4"
+\score {
+  \new Staff {
+    \key d \minor
+    \time 4/4
+    \grace bes16 c'4 r2 |
+  }
+}
+"""
+
+
+@besoin_lilypond
+def test_inversion_agrements_re_mineur(
+    tmp_path: Path, regles_reference: gp.Regles
+) -> None:
+    source = tmp_path / "grace_armure.ly"
+    source.write_text(SOURCE_GRACE_RE_MINEUR, encoding="utf-8")
+    extraction = gp.extraire_evenements(source, use_cache=False)
+    evenements, _ = gp.construire_evenements(
+        extraction, regles_reference, agrements=True
+    )
+    bloc = gp.rendre_paroles(evenements, extraction)
+    symboles = regles_reference.symboles
+
+    # La grâce sib3 (58) est lue si3 (59) sous l'armure de Ré mineur.
+    assert (
+        "\\markup { \\lower #0.4 \\fontsize #-3 "
+        + gp.citer_parole(symboles[59])
+        + " }"
+    ) in bloc
+    assert (
+        "\\markup { \\lower #0.4 \\fontsize #-3 "
+        + gp.citer_parole(symboles[58])
+        + " }"
+    ) not in bloc
+
+
+def test_rapport_inversion_effective() -> None:
+    regles = gp.Regles(
+        symboles={59: "b"},
+        noms={59: "si3"},
+        entrees=[(59, "si3")],
+        repli="?{note}",
+    )
+    si_bemol = note_avec_armure(
+        58, 6, -1, Fraction(-1, 2), key_alts=ARMURE_RE_MINEUR
+    )
+    extraction = gp.Extraction(
+        version="2.24.4",
+        end=Fraction(1),
+        barres=[],
+        notes=[si_bemol],
+        attaques=[gp.Attaque(moment=Fraction(0), notes=[si_bemol])],
+    )
+
+    actif = gp.construire_rapport(
+        extraction,
+        regles,
+        "re-mineur.ly",
+        [],
+        None,
+        "re-mineur-lilycore.ly",
+        Fraction(1),
+        inverser_armure=True,
+    )
+    assert "Inversion armure  : activée" in actif
+    sans_symbole = actif.split("--- Hauteurs sans symbole ---")[1].split("---")[0]
+    jamais_utilisees = actif.split(
+        "--- Entrées de regles.txt jamais utilisées ---"
+    )[1].split("---")[0]
+    assert "sib3" not in sans_symbole
+    assert "si3" not in jamais_utilisees
+
+    inactif = gp.construire_rapport(
+        extraction,
+        regles,
+        "re-mineur.ly",
+        [],
+        None,
+        "re-mineur-lilycore.ly",
+        Fraction(1),
+        inverser_armure=False,
+    )
+    assert "Inversion armure  : désactivée" in inactif
+    sans_symbole = inactif.split("--- Hauteurs sans symbole ---")[1].split("---")[0]
+    jamais_utilisees = inactif.split(
+        "--- Entrées de regles.txt jamais utilisées ---"
+    )[1].split("---")[0]
+    assert "sib3" in sans_symbole
+    assert "si3" in jamais_utilisees
+
+
+# ---------------------------------------------------------------------------
+# 13. Règles spécifiques à la clef active (ClefFa / ClefSol)
+# ---------------------------------------------------------------------------
+
+
+def _ecrire_regles_clefs(tmp_path: Path, lignes: list[str]) -> Path:
+    fichier = tmp_path / "regles_clefs.txt"
+    fichier.write_text("\n".join(lignes) + "\n", encoding="utf-8")
+    return fichier
+
+
+@pytest.mark.parametrize(
+    ("glyphe", "attendu"),
+    [
+        ("sol", "sol"),
+        ("clefsol", "sol"),
+        ("clefs.G", "sol"),
+        ("clefs.GG", "sol"),
+        ("clefs.tenorG", "sol"),
+        ("clefs.mensural.g", "sol"),
+        ("clefs.petrucci.g", "sol"),
+        ("clefs.G1", "sol"),
+        ("clefs.mensural.g2", "sol"),
+        ("fa", "fa"),
+        ("cleffa", "fa"),
+        ("clefs.F", "fa"),
+        ("clefs.mensural.f", "fa"),
+        ("clefs.petrucci.f", "fa"),
+        ("clefs.hufnagel.fa", "fa"),
+        ("clefs.medicaea.fa", "fa"),
+        ("clefs.vaticana.fa", "fa"),
+        ("clefs.C", ""),
+        ("clefs.varC", ""),
+        ("clefs.percussion", ""),
+        ("clefs.tab", ""),
+        ("", ""),
+    ],
+)
+def test_normaliser_clef_glyph(glyphe: str, attendu: str) -> None:
+    assert gp.normaliser_clef_glyph(glyphe) == attendu
+
+
+def test_charger_regles_clefs_parse_casse_et_espace(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "ClefFa do4 = à",
+            "clefsol do 4 = ⥎",
+            "ClefFa\tré#3 = d",
+            "CLEFSOL sib 2 = b",
+            "ClefFa c'' = C",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+
+    # Les règles par clef ne polluent jamais l'espace générique.
+    assert regles.symboles == {}
+    assert regles.noms == {}
+    assert regles.symboles_clef["fa"] == {60: "à", 51: "d", 72: "C"}
+    assert regles.symboles_clef["sol"] == {60: "⥎", 46: "b"}
+    assert regles.noms_clef["fa"][60] == "ClefFa do4"
+    assert regles.noms_clef["sol"][60] == "clefsol do 4"
+    assert regles.doublons_hauteurs == []
+    assert regles.entrees == []
+    assert regles.entrees_clef == [
+        ("fa", 60, "ClefFa do4"),
+        ("fa", 51, "ClefFa\tré#3"),
+        ("fa", 72, "ClefFa c''"),
+        ("sol", 60, "clefsol do 4"),
+        ("sol", 46, "CLEFSOL sib 2"),
+    ]
+
+
+def test_charger_regles_clefs_espaces_independants(tmp_path: Path) -> None:
+    # Les trois espaces (générique, ClefFa, ClefSol) sont distincts : aucune
+    # redéfinition ni collision entre eux, même pour la même hauteur.
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        ["ClefFa do4 = à", "do4 = ⥎", "ClefSol do4 = s"],
+    )
+    regles = gp.charger_regles(fichier)
+
+    assert regles.symboles[60] == "⥎"
+    assert regles.symboles_clef["fa"][60] == "à"
+    assert regles.symboles_clef["sol"][60] == "s"
+    assert regles.doublons_hauteurs == []
+    assert regles.collisions == []
+
+
+def test_charger_regles_clefs_doublon_interne(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "ClefFa do4 = à",
+            "ClefFa do 4 = b",
+            "ClefFa do#3 = d",
+            "ClefFa réb3 = e",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+
+    # Dernière valeur non vide gagnante dans l'espace ClefFa uniquement.
+    assert regles.symboles_clef["fa"][60] == "b"
+    assert regles.symboles_clef["fa"][49] == "e"
+    assert len(regles.doublons_hauteurs) == 2
+    assert all("[ClefFa]" in message for message in regles.doublons_hauteurs)
+    assert any("enharmonique" in message for message in regles.doublons_hauteurs)
+
+
+def test_charger_regles_do_espace_conflit_generique(tmp_path: Path) -> None:
+    # Comportement inchangé dans l'espace générique : do4 et « do 4 » désignent
+    # la même hauteur, la dernière valeur gagne et le doublon est signalé.
+    fichier = _ecrire_regles_clefs(tmp_path, ["do4 = à", "do 4 = b"])
+    regles = gp.charger_regles(fichier)
+
+    assert regles.symboles[60] == "b"
+    assert len(regles.doublons_hauteurs) == 1
+    assert "[Clef" not in regles.doublons_hauteurs[0]
+
+
+def test_charger_regles_clefs_valeur_vide_ignoree(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path, ["ClefFa do4 = à", "ClefFa do4 ="]
+    )
+    regles = gp.charger_regles(fichier)
+
+    # Clé validée, mais la valeur vide n'écrase pas la définition précédente.
+    assert regles.symboles_clef["fa"][60] == "à"
+    assert regles.doublons_hauteurs == []
+    assert regles.entrees_clef == [("fa", 60, "ClefFa do4")]
+
+
+@pytest.mark.parametrize(
+    "contenu",
+    [
+        "ClefUt do4 = x",
+        "ClefInconnue do4 = x",
+        "ClefFa = x",
+        "ClefFa ",
+        "ClefSol",
+        "ClefFa zorg4 = x",
+        "ClefFa zorg4 =",
+        "ClefSol do4.mg = x",
+    ],
+)
+def test_charger_regles_clefs_erreurs_explicites(
+    tmp_path: Path, contenu: str
+) -> None:
+    fichier = tmp_path / "regles_clefs_erreurs.txt"
+    fichier.write_text(contenu + "\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        gp.charger_regles(fichier)
+
+
+def test_resolution_cleffa_prioritaire_sur_generique(tmp_path: Path) -> None:
+    # Cas exact : ClefFa do4 = à + do4 = ⥎.
+    fichier = _ecrire_regles_clefs(
+        tmp_path, ["ClefFa do4 = à", "do4 = ⥎"]
+    )
+    regles = gp.charger_regles(fichier)
+
+    en_fa = note(60, 0, 0, clef="fa")
+    en_sol = note(60, 0, 0, clef="sol")
+    en_ut = note(60, 0, 0, clef="")
+
+    assert gp._resoudre_symbole(en_fa, regles) == ("à", ("fa", 60))
+    assert gp._resoudre_symbole(en_sol, regles) == ("⥎", (None, 60))
+    assert gp._resoudre_symbole(en_ut, regles) == ("⥎", (None, 60))
+    assert gp._symbole(en_fa, regles) == "à"
+    assert gp._symbole(en_sol, regles) == "⥎"
+
+
+def test_resolution_clefsol_prioritaire_sur_generique(tmp_path: Path) -> None:
+    # Cas exact : do4 = à + ClefSol do4 = ⥎.
+    fichier = _ecrire_regles_clefs(
+        tmp_path, ["do4 = à", "ClefSol do4 = ⥎"]
+    )
+    regles = gp.charger_regles(fichier)
+
+    en_sol = note(60, 0, 0, clef="sol")
+    en_fa = note(60, 0, 0, clef="fa")
+    en_ut = note(60, 0, 0, clef="")
+
+    assert gp._resoudre_symbole(en_sol, regles) == ("⥎", ("sol", 60))
+    assert gp._resoudre_symbole(en_fa, regles) == ("à", (None, 60))
+    assert gp._resoudre_symbole(en_ut, regles) == ("à", (None, 60))
+
+
+def test_resolution_clefs_sans_generique_et_clef_dut(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path, ["ClefFa do4 = f", "ClefSol do4 = s"]
+    )
+    regles = gp.charger_regles(fichier)
+
+    assert gp._resoudre_symbole(note(60, 0, 0, clef="fa"), regles) == (
+        "f",
+        ("fa", 60),
+    )
+    assert gp._resoudre_symbole(note(60, 0, 0, clef="sol"), regles) == (
+        "s",
+        ("sol", 60),
+    )
+    # Clef d'ut (ou indéterminée) : aucune règle spécifique, repli générique.
+    en_ut = note(60, 0, 0, clef="")
+    assert gp._resoudre_symbole(en_ut, regles) == (None, None)
+    assert gp._symbole(en_ut, regles) == "?c'"
+
+
+def test_resolution_clef_avec_inversion_armure(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        ["ClefFa si3 = S", "ClefFa sib3 = s", "si3 = G"],
+    )
+    regles = gp.charger_regles(fichier)
+
+    # Sib3 écrit sous l'armure de Ré mineur : inversion -> si3 (59) effective.
+    sib = note(58, 6, -1, Fraction(-1, 2), clef="fa")
+    sib.key_alts = dict(ARMURE_RE_MINEUR)
+    assert gp._resoudre_symbole(sib, regles, True) == ("S", ("fa", 59))
+    assert gp._resoudre_symbole(sib, regles, False) == ("s", ("fa", 58))
+    assert gp._symbole(sib, regles, True) == "S"
+    assert gp._symbole(sib, regles, False) == "s"
+
+
+def test_ornement_trill_preserve_clef(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "ornement.trill = +1 | 0 +1 0",
+            "ClefFa do4 = L",
+            "ClefFa ré4 = U",
+            "do4 = g",
+            "ré4 = u",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+
+    do4 = note(60, 0, 0, clef="fa")
+    do4.ornements = ("trill",)
+    # Principal +1 (ré4) et suite 0 +1 0 lus dans l'espace ClefFa.
+    assert gp.formater_groupe([do4], regles) == (
+        '\\markup \\concat { "U" \\lower #0.4 \\fontsize #-3 "LUL" }'
+    )
+
+
+def test_ornement_mordent_preserve_clef(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "ornement.mordent = 0 | -1 0",
+            "ClefSol do5 = D",
+            "ClefSol si4 = B",
+            "do5 = d",
+            "si4 = b",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+
+    do5 = note(72, 0, 1, clef="sol")
+    do5.ornements = ("mordent",)
+    assert gp.formater_groupe([do5], regles) == (
+        '\\markup \\concat { "D" \\lower #0.4 \\fontsize #-3 "BD" }'
+    )
+
+
+def test_agrement_preserve_clef(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path, ["ClefFa do4 = F", "do4 = G"]
+    )
+    regles = gp.charger_regles(fichier)
+
+    grace = note(60, 0, 0, clef="fa", grace=Fraction(-1, 8))
+    assert gp._syllabe_agrement([grace], regles) == (
+        '\\markup { \\lower #0.4 \\fontsize #-3 "F" }'
+    )
+
+
+def test_groupe_accord_multi_clefs(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        ["ClefFa do4 = F", "ClefSol sol4 = S", "do4 = g", "sol4 = s"],
+    )
+    regles = gp.charger_regles(fichier)
+
+    do_fa = note(60, 0, 0, clef="fa")
+    sol_sol = note(67, 4, 0, clef="sol")
+    assert gp.formater_groupe([do_fa, sol_sol], regles) == gp.citer_parole(
+        "(FS)"
+    )
+
+
+def test_parser_tsv_colonne_clef_et_retrocompatibilite() -> None:
+    champ_clef = ["clefs.F", "clefs.G", "clefs.C", ""]
+    for glyphe, attendu in zip(champ_clef, ["fa", "sol", "", ""]):
+        ligne = "\t".join(
+            [
+                "NOTE",
+                "0/1:0/1",
+                "1",
+                "0/1:0/1",
+                "v",
+                "s",
+                "0",
+                "0",
+                "0",
+                "60",
+                "1/4",
+                "0",
+                "",
+                "",
+                glyphe,
+            ]
+        )
+        extraction = gp._parser_tsv(ligne + "\n")
+        assert extraction.notes[0].clef == attendu
+
+    # Rétrocompatibilité : absence des colonnes clef (14) et armure (13).
+    ligne_sans_clef = "\t".join(
+        [
+            "NOTE",
+            "0/1:0/1",
+            "1",
+            "0/1:0/1",
+            "v",
+            "s",
+            "0",
+            "0",
+            "0",
+            "60",
+            "1/4",
+            "0",
+            "",
+            "",
+        ]
+    )
+    extraction = gp._parser_tsv(ligne_sans_clef + "\n")
+    assert extraction.notes[0].clef == ""
+
+    ligne_courte = "\t".join(
+        [
+            "NOTE",
+            "0/1:0/1",
+            "1",
+            "0/1:0/1",
+            "v",
+            "s",
+            "0",
+            "0",
+            "0",
+            "60",
+            "1/4",
+            "0",
+        ]
+    )
+    extraction = gp._parser_tsv(ligne_courte + "\n")
+    assert extraction.notes[0].clef == ""
+
+
+def test_rapport_clefs_utilisees_et_inutilisees() -> None:
+    regles = gp.Regles(
+        symboles={67: "g"},
+        noms={67: "sol4"},
+        entrees=[(67, "sol4")],
+        symboles_clef={"fa": {60: "f"}, "sol": {60: "s", 64: "m"}},
+        noms_clef={
+            "fa": {60: "ClefFa do4"},
+            "sol": {60: "ClefSol do4", 64: "ClefSol mi4"},
+        },
+        entrees_clef=[
+            ("fa", 60, "ClefFa do4"),
+            ("sol", 60, "ClefSol do4"),
+            ("sol", 64, "ClefSol mi4"),
+        ],
+        repli="?{note}",
+    )
+    do_fa = note(60, 0, 0, clef="fa")
+    do_sol = note(60, 0, 0, clef="sol")
+    mi_sol = note(64, 2, 0, clef="sol")
+    mi_fa = note(64, 2, 0, clef="fa")  # aucune règle ClefFa pour mi4
+    sol_generique = note(67, 4, 0, clef="")
+    notes = [do_fa, do_sol, mi_sol, mi_fa, sol_generique]
+    extraction = gp.Extraction(
+        version="2.26.0",
+        end=Fraction(1),
+        barres=[],
+        notes=notes,
+        attaques=[
+            gp.Attaque(moment=Fraction(0), notes=[do_fa]),
+            gp.Attaque(moment=Fraction(1, 4), notes=[do_sol]),
+            gp.Attaque(moment=Fraction(1, 2), notes=[mi_sol, mi_fa]),
+            gp.Attaque(moment=Fraction(3, 4), notes=[sol_generique]),
+        ],
+    )
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        "clefs.ly",
+        [],
+        None,
+        "clefs-lilycore.ly",
+        Fraction(1),
+    )
+    sans_symbole = rapport.split("--- Hauteurs sans symbole ---")[1].split(
+        "---"
+    )[0]
+    inutilisees = rapport.split(
+        "--- Entrées de regles.txt jamais utilisées ---"
+    )[1].split("---")[0]
+    # La note mi4 en clef de fa reste sans symbole, bien que mi4 existe en sol.
+    assert "mi4" in sans_symbole
+    # Toutes les entrées utilisées (générique + clefs) sont retirées.
+    assert "sol4" not in inutilisees
+    assert "ClefFa do4" not in inutilisees
+    assert "ClefSol do4" not in inutilisees
+    assert "ClefSol mi4" not in inutilisees
+
+
+def test_rapport_hauteur_ornement_clef_utilisee() -> None:
+    regles = gp.Regles(
+        symboles_clef={"fa": {60: "L", 62: "U"}},
+        noms_clef={"fa": {60: "ClefFa do4", 62: "ClefFa ré4"}},
+        entrees_clef=[
+            ("fa", 60, "ClefFa do4"),
+            ("fa", 62, "ClefFa ré4"),
+        ],
+        ornements={"trill": gp.RegleOrnement("trill", 1, (0,))},
+        repli="?{note}",
+    )
+    do4 = note(60, 0, 0, clef="fa")
+    do4.ornements = ("trill",)
+    extraction = gp.Extraction(
+        version="2.26.0",
+        end=Fraction(1),
+        barres=[],
+        notes=[do4],
+        attaques=[gp.Attaque(moment=Fraction(0), notes=[do4])],
+    )
+    rapport = gp.construire_rapport(
+        extraction,
+        regles,
+        "ornement-clef.ly",
+        [],
+        None,
+        "ornement-clef-lilycore.ly",
+        Fraction(1),
+    )
+    sans_symbole = rapport.split("--- Hauteurs sans symbole ---")[1].split(
+        "---"
+    )[0]
+    inutilisees = rapport.split(
+        "--- Entrées de regles.txt jamais utilisées ---"
+    )[1].split("---")[0]
+    assert "Aucune" in sans_symbole
+    # La hauteur ré4 (principale du trille) compte comme utilisée.
+    assert "ClefFa do4" not in inutilisees
+    assert "ClefFa ré4" not in inutilisees
+
+
+def test_extract_events_clef_glyph() -> None:
+    texte = EXTRACTEUR_LY.read_text(encoding="utf-8")
+    assert "extract-clef-glyph" in texte
+    assert "clefGlyph" in texte
+    assert "clef-glyph" in texte
+
+
+SOURCE_CLEFS_INTEGRATION = r"""\version "2.24.4"
+\score {
+  \new PianoStaff <<
+    \new Staff = "haut" {
+      \clef treble
+      \time 4/4
+      c'4 d'4 e'4 f'4 |
+      \clef bass
+      g4 a4 b4 c'4 |
+      \clef alto
+      c'4 d'4 e'4 f'4 |
+    }
+    \new Staff = "bas" {
+      \clef bass
+      \time 4/4
+      c4 c4 c4 \change Staff = "haut" c'4 |
+      \change Staff = "bas"
+      c4 c4 c4 c4 |
+      c4 c4 c4 c4 |
+    }
+  >>
+}
+"""
+
+
+@besoin_lilypond
+def test_integration_clefs_pianostaff_et_change_staff(tmp_path: Path) -> None:
+    regles = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "groupe_debut = (",
+            "groupe_fin   = )",
+            "ordre_groupe = grave_aigu",
+            "repli        = ?{note}",
+            "do4 = G",
+            "ClefFa do4 = F",
+            "ClefSol do4 = S",
+        ],
+    )
+    extraction, _, compilation, bloc, sortie = _generer_et_compiler(
+        tmp_path,
+        "clefs",
+        SOURCE_CLEFS_INTEGRATION,
+        regles_path=regles,
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    assert compilation.pdf is not None and compilation.pdf.exists()
+    assert "parolesAuto = \\lyricmode" in sortie
+
+    # Extraction : clefs sol (début), fa (changement de clef), ut -> "" (alto),
+    # et \change Staff : la note passe sur la portée « haut », clef sol active.
+    notes = extraction.notes
+    assert any(
+        n.staff == "haut" and n.moment == Fraction(0) and n.clef == "sol"
+        for n in notes
+    )
+    assert any(
+        n.staff == "haut" and n.moment == Fraction(1) and n.clef == "fa"
+        for n in notes
+    )
+    assert any(
+        n.staff == "haut" and n.moment == Fraction(2) and n.clef == ""
+        for n in notes
+    )
+    croisee = [
+        n
+        for n in notes
+        if n.staff == "haut"
+        and n.moment == Fraction(3, 4)
+        and n.midi == 60
+    ]
+    assert croisee and croisee[0].clef == "sol"
+    assert any(n.staff == "bas" and n.clef == "fa" for n in notes)
+
+    # Paroles : chaque clef active utilise son propre symbole (prioritaire).
+    assert gp.citer_parole("(?cS)") in bloc  # do4 en clef de sol
+    assert gp.citer_parole("(?cF)") in bloc  # do4 en clef de fa
+    assert gp.citer_parole("(?cG)") in bloc  # do4 en clef d'ut (générique)
+    assert gp.citer_parole("(S?f')") in bloc  # accord inter-portées
