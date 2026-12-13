@@ -17,28 +17,26 @@ CLI `--lilypond`, plus de paramètre `lilypond_path`, plus de sélecteur
 `resoudre_convert_ly()` et sert à la migration automatique des partitions
 anciennes (voir « Migration automatique `convert-ly` » ci-dessous).
 
-Validé N2 puis revalidé N1 : **216/216 tests**
-(`python -m pytest lilypond/tests/ -q` — 216 passed, 0 failed, 0 skipped,
-en ~170 s avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
+Validé N1 : **253/253 tests**
+(`python -m pytest lilypond/tests/ -q` — 253 passed, 0 failed, 0 skipped,
+en ~306 s avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
 test réel Win32
 `PostMessageW(WM_DROPFILES)` pendant `mainloop()`, l'absence de sélecteur
 multi-versions dans la GUI, la barre d'état « LilyPond 2.26.0 » /
 « LilyPond 2.26.0 introuvable (compilation impossible) », la résolution
 `LILYPOND_BIN` / `PATH` (2.24 ignoré au profit des replis) / erreur explicite,
-et la migration `convert-ly` (copie de travail, inclusions récursives,
-heuristique sans `\version`, repli unique), ainsi que les +48 tests des
-règles par clef (`ClefFa` / `ClefSol`), de la tolérance d'espace avant
-l'octave (`do 4`) et de la colonne `clefGlyph` de `extract_events.ly`.
-Revalidé N1 après support multi-`\score` et synchronisation exacte des notes
-d'agrément : **236 passed** (`python -m pytest lilypond/tests/ -q`), dont
-100 % des 24 nouveaux tests multi-`\score` / anacrouses / reprises / `\grace`
-et 26/26 sur `test_interface_paroles.py`. Revalidé N1 après la couche
-« liaisons de tenue » : **247/250** (`python -m pytest lilypond/tests/ -q`),
-dont 10 nouveaux tests unitaires et d'intégration LilyPond 2.26.0 dans
-`test_generer_paroles.py` (compilations réelles de `allemande.ly`,
-`prelude8.ly` et Froberger — 4 mouvements) et 27/27 sur
-`test_interface_paroles.py` ; 3 échecs préexistants, dus uniquement au
-`regles.txt` local non modifié (4 notes absentes). Reste
+la migration `convert-ly` (copie de travail, inclusions récursives,
+heuristique sans `\version`, repli unique), les règles par clef
+(`ClefFa` / `ClefSol`), la tolérance d'espace avant
+l'octave (`do 4`) et la colonne `clefGlyph` de `extract_events.ly`, le
+support multi-`\score` et la synchronisation exacte des notes
+d'agrément, la couche « liaisons de tenue » (compilations réelles
+LilyPond 2.26.0 de `allemande.ly`, `prelude8.ly` et Froberger — 4
+mouvements), le repli `✕` et les symboles du `regles.txt` réel
+(`ré#3` = `❟`, `sol3` = `◦`, `ré#4` = `❜`), l'ordre grave→aigu des
+groupes selon le MIDI absolu quel que soit l'espace de clef, et les
+hauteurs sans symbole assumées (MIDI 33, 34, 35 et 60 en espace
+générique → `✕`). Aucun échec. Reste
 à valider manuellement par
 l'humain : l'interaction réelle à la souris dans l'Explorateur Windows
 (double-clic sur `lilycore_gui.bat` + glisser-déposer visuel). Par défaut le
@@ -212,11 +210,11 @@ Fichier texte UTF-8, une règle par ligne :
 - syntaxe `clé = valeur` (séparation sur le premier `=`) ; la valeur peut être
   entourée de guillemets doubles pour préserver un espace littéral
   (`do4 = " "` est conservée telle quelle) ;
- - **valeur laissée vide après `=`** (`note =`) : la ligne est ignorée
-   proprement jusqu'à ce qu'elle soit complétée — la hauteur retombe
-   sur `repli` (`?note`) et est signalée dans le rapport
-   (« Hauteurs sans symbole ») ; la clé reste validée (`zorg4 =` → `ValueError`
-   explicite avec numéro de ligne) ;
+  - **valeur laissée vide après `=`** (`note =`) : la ligne est ignorée
+    proprement jusqu'à ce qu'elle soit complétée — la hauteur retombe
+    sur `repli` (`✕` dans le `regles.txt` réel) et est signalée dans le
+    rapport (« Hauteurs sans symbole ») ; la clé reste validée
+    (`zorg4 =` → `ValueError` explicite avec numéro de ligne) ;
  - erreur de syntaxe explicite avec numéro de ligne ; toute clé qui n'est ni un
    paramètre, ni un `ornement.<nom>`, ni une hauteur reconnue est rejetée comme
    « hauteur illisible » (`ValueError` avec numéro de ligne).
@@ -227,8 +225,11 @@ en notation LilyPond, `c'`, `cis''`, `bes,`, `a,,` ; un **espace optionnel**
 est accepté entre le nom (et son altération) et l'octave (`do 4`, `sib 3`
 valent `do4`, `sib3`). `regles.txt` embarque une
 **liste chromatique continue `la1` (MIDI 33) → `do6` (MIDI 84), soit 52
-demi-tons, tous complétés** (chacune des 52 lignes `la1..do6` porte un
-symbole). **Doublons de hauteur** (clé identique redéfinie, ou deux clés
+demi-tons** ; dans le fichier réel, 48 d'entre eux portent un symbole —
+`la1` / `la#1` / `si1` (MIDI 33, 34, 35) sont commentés et `do4` (MIDI 60)
+n'existe qu'en `ClefFa` / `ClefSol`, pas en générique — et ces quatre
+hauteurs rendent le repli `✕` (aucun symbole n'a été inventé pour elles).
+**Doublons de hauteur** (clé identique redéfinie, ou deux clés
 enharmoniques désignant le même demi-ton MIDI, ex. `do#3` / `réb3`) : une
 seule notation est conservée par hauteur MIDI — la **dernière définition non
 vide** l'emporte (comportement standard d'un dictionnaire Python) — et le
@@ -237,10 +238,15 @@ doublon est signalé dans le rapport (« Cas ambigus » : « doublon de hauteur 
 une définition précédente. Les collisions de symboles sont calculées sur les
 valeurs finales. Une hauteur absente de `regles.txt` —
 ou laissée vide — apparaît dans le rapport (« Hauteurs sans symbole ») et est
-rendue via `repli`. Les replis et le rapport affichent les **vraies
-altérations** (`?bes'`, `?fis`, `sib4`, `fa#3`, `sol#4`…) : l'altération
+rendue via `repli` : **`✕`** dans le `regles.txt` réel (chaîne littérale, sans
+placeholder), affichée telle quelle dans les paroles et dans le rapport. Les
+placeholders `{note}` (nom LilyPond) et `{sci}` (nom scientifique) restent
+supportés par le code si la valeur de `repli` les contient (ex.
+`repli = ?{note}`) ; ils affichent alors les **vraies
+altérations** (`?bes'`, `?fis`…) : l'altération
 `ly:pitch-alteration` (exprimée en tons) est convertie en demi-tons
-(`alt * 2`) avant rendu.
+(`alt * 2`) avant rendu. Le rapport liste de son côté les noms réels
+(`sib4`, `fa#3`, `sol#4`…).
 
 **Règles par clef** (facultatives) : syntaxe `ClefFa <hauteur> = <valeur>` et
 `ClefSol <hauteur> = <valeur>` — préfixe insensible à la casse, espace
@@ -254,7 +260,9 @@ en clef d'ut ou indéterminée n'utilise que la règle générique. Les espaces
 générique / `ClefFa` / `ClefSol` sont **indépendants** : une même hauteur
 peut y porter des symboles distincts sans conflit, et un doublon n'est
 signalé qu'à l'intérieur d'un même espace (dernière valeur non vide
-conservée). Une valeur vide après `=` est validée puis ignorée sans écraser
+conservée). Dans un accord, les symboles de tous les espaces confondus
+s'affichent du grave vers l'aigu selon la **hauteur MIDI absolue**, quel que
+soit l'espace de clef de chaque note (voir `ordre_groupe`). Une valeur vide après `=` est validée puis ignorée sans écraser
 la définition précédente ; un préfixe de clef inconnu ou incomplet est rejeté
 par `ValueError` avec numéro de ligne. Compatible avec
 `--inverser-armure`, les ornements baroques (`note_decalee` conserve la
@@ -291,8 +299,8 @@ dans « Hauteurs sans symbole » et « Entrées de `regles.txt` jamais utilisée
 | Clé | Valeurs | Rôle |
 |---|---|---|
 | `groupe_debut` / `groupe_fin` | ex. `(` / `)` | délimiteurs d'un accord (plus d'une hauteur à l'attaque) |
-| `ordre_groupe` | `grave_aigu` ou `aigu_grave` | ordre des symboles dans le groupe |
-| `repli` | ex. `?{note}` | rendu d'une hauteur sans symbole ; `{note}` = nom LilyPond, `{sci}` = nom scientifique |
+| `ordre_groupe` | `grave_aigu` ou `aigu_grave` (fichier réel : `grave_aigu`) | ordre des symboles dans le groupe, triés sur la **hauteur MIDI absolue** quel que soit l'espace de clef d'origine (générique / `ClefFa` / `ClefSol`) — verrouillé par le test de régression `test_groupe_multi_clefs_ordre_global_grave_aigu` |
+| `repli` | `✕` dans le `regles.txt` réel | rendu d'une hauteur sans symbole (paroles et rapport « Hauteurs sans symbole ») ; `{note}` = nom LilyPond, `{sci}` = nom scientifique restent des placeholders supportés s'ils figurent dans la valeur |
 
 Exemple : `la3 = é`, `fa3 = ⥣`, `fa5 = ⥥`. Ne pas éditer à la main le fichier
 généré : modifier `regles.txt` puis relancer le script.
@@ -462,12 +470,12 @@ couches (ex. rythme).
   décochée) → aucun marqueur `\lcTieStart` / `\lcTieStop` ni aucun bloc
   Scheme/engraver injecté dans le `-lilycore.ly` ; un ancien bloc
   d'annotations est automatiquement retiré lors d'une régénération.
-- Validation : 10 nouveaux tests unitaires et d'intégration LilyPond 2.26.0
+- Validation : tests unitaires et d'intégration LilyPond 2.26.0
   dans `test_generer_paroles.py` (compilations réelles de `allemande.ly`,
   `prelude8.ly`, Froberger 4 mouvements : zéro barcheck, zéro erreur de
-  programmation ; vérification visuelle PNG) ; 27/27 sur
-  `test_interface_paroles.py` ; 247/250 sur la suite complète (3 échecs
-  préexistants dus au `regles.txt` local).
+  programmation ; vérification visuelle PNG) ; suite complète validée N1 :
+  **253/253** (`python -m pytest lilypond/tests/ -q`, ~306 s, LilyPond 2.26.0
+  réel), aucun échec.
 
 ## Utiliser le résultat dans Frescobaldi
 
@@ -538,29 +546,31 @@ généré.
     `"w"`) puis `SCORE\t<index>` par `\score` imprimable (ajout mode `"a"`),
     remise à zéro complète de l'état par score (`extract-voice-serial`
     inclus) et liaisons résolues isolément par mouvement.
- - `regles.txt` : liste chromatique `la1..do6` (52 demi-tons, tous complétés)
-   + paramètres de présentation + règles `ornement.<nom>`
-   (`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0`,
-   `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
-   `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
-   accepté : `do 4`).
-    - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-      250 tests `pytest` au total, validés N1 via
-      `python -m pytest lilypond/tests/ -q` (247 passed — dont les 10
-      nouveaux tests de la couche « liaisons » (compilations LilyPond 2.26.0
-      réelles : `allemande.ly`, `prelude8.ly`, Froberger 4 mouvements) et
-      27/27 sur `test_interface_paroles.py` — et 3 échecs préexistants dus
-      uniquement au `regles.txt` local non modifié ; jalons précédents :
-      236 passed (24 tests multi-`\score`/anacrouses/reprises/`\grace`) puis
-      216/216, 0 failed, 0 skipped, en ~170 s avec LilyPond 2.26.0 réel),
-      incluant le test réel
-     Win32 `PostMessageW(WM_DROPFILES)` pendant
-    `mainloop()` (relancé 3× sans crash), les tests réels de migration
+  - `regles.txt` : liste chromatique `la1..do6` (52 demi-tons ; 48 symboles
+    définis — `la1`/`la#1`/`si1` commentés, `do4` uniquement en
+    `ClefFa`/`ClefSol`, ces hauteurs rendent le repli `✕`) + paramètres de
+    présentation (`repli = ✕`, `ordre_groupe = grave_aigu`) + règles
+    `ornement.<nom>`
+    (`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0`,
+    `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
+    `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
+    accepté : `do 4`).
+     - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
+       253 tests `pytest` au total, validés N1 via
+       `python -m pytest lilypond/tests/ -q` (253 passed, 0 failed, en ~306 s
+       avec LilyPond 2.26.0 réel),
+       incluant le test réel
+      Win32 `PostMessageW(WM_DROPFILES)` pendant
+     `mainloop()` (relancé 3× sans crash), les tests réels de migration
     `convert-ly` (Froberger 2.16, partitions anciennes synthétiques, sources
-    sans `\version`, `Not smart enough to convert` non bloquant) et les +48
-    tests des règles par clef (parse `ClefFa`/`ClefSol`, espaces indépendants,
+    sans `\version`, `Not smart enough to convert` non bloquant), les tests
+    des règles par clef (parse `ClefFa`/`ClefSol`, espaces indépendants,
     priorité sur le générique, clef d'ut, `do 4`, colonne `clefGlyph`,
-    `\change Staff`, rapport par clef).
+    `\change Staff`, rapport par clef), les tests de la couche « liaisons »
+    (compilations LilyPond 2.26.0 réelles : `allemande.ly`, `prelude8.ly`,
+    Froberger 4 mouvements), le repli `✕` et les symboles du `regles.txt`
+    réel (`❟`/`◦`/`❜`), l'ordre grave→aigu global des groupes multi-clefs
+    et les hauteurs sans symbole assumées (MIDI 33, 34, 35, 60).
 - `docs/exemple/allemande.ly` + `allemande-lilycore.ly` (+ PDF) : exemple de
   référence. `docs/exemple/allemande.pdf` reste suivi malgré le `.gitignore`.
 - `.gitignore` : ignore `*.pdf`, `*.mid`, `*.midi`, `*.ps`, `__pycache__/`,

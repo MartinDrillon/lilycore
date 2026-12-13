@@ -394,15 +394,18 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
   (define lc-tie-thickness-factor 0.55)
   ;; Hauteur standard h des pattes verticales (slots 1 et 2).
   (define lc-tie-leg-height 0.72)
-  ;; Allongement +2/3 pour les slots 3 et 4 (soit 5/3 * h).
-  (define lc-tie-outer-factor (/ 5 3))
+  ;; Facteur d'allongement des niveaux exterieurs (slots 3 bas et 4 haut) :
+  ;; ecarte nettement les niveaux exterieurs des niveaux interieurs (ecart = h).
+  (define lc-tie-outer-factor 2.0)
   ;; Petits retours verticaux de la barre d'accord entier tenu.
   (define lc-chord-tick-height 0.26)
   ;; Ecart vertical entre le texte des paroles et la pointe des pattes.
   (define lc-tie-text-gap 0.20)
-  ;; Retraits horizontaux avant la syllabe ou la barre de mesure de fin.
-  (define lc-tie-right-gap 0.22)
+  ;; Retrait horizontal avant une barre de mesure ou de reprise de fin.
   (define lc-tie-bar-gap 0.38)
+  ;; Separation horizontale minimale entre fin et debut d'un meme cote sur le
+  ;; meme symbole (evite tout chevauchement ou fusion visuelle de pattes).
+  (define lc-tie-junction-gap 0.36)
   ;; Limites Y de reference autour de la ligne de base des paroles.
   (define lc-base-y-down -0.52)
   (define lc-base-y-up 1.72)
@@ -468,6 +471,8 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
            (end-lyric (assq-ref details 'end-lyric))
            (end-mus-col (assq-ref details 'end-mus-col))
            (end-is-bar (assq-ref details 'end-is-bar))
+           (has-same-dir-stop (assq-ref details 'has-same-dir-stop))
+           (same-dir-starts (or (assq-ref details 'same-dir-starts) '()))
            (cluster-box (assq-ref details 'cluster-lyrics))
            (covered (if (pair? cluster-box) (car cluster-box) '()))
            (left-bound (ly:spanner-bound grob LEFT))
@@ -530,8 +535,16 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
                                                   prefix-mkup target-mkup))
                             list)
                           (list (ly:grob-relative-coordinate left-bound common-x X) #f))))
-                 (x-start-abs (car start-vals))
+                 (x-start-raw (car start-vals))
                  (chord-ext-abs (cadr start-vals))
+                 ;; Si une liaison du meme cote finit sur le meme symbole simple,
+                 ;; decaler le depart d'un demi-ecart a droite pour une jonction nette.
+                 (x-start-abs
+                  (if (and (not broken-left)
+                           has-same-dir-stop
+                           (eq? mode 'single))
+                      (+ x-start-raw (* 0.5 lc-tie-junction-gap))
+                      x-start-raw))
                  (x-end-abs
                   (cond
                    (broken-right
@@ -546,11 +559,39 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
                              (car bext))
                          lc-tie-bar-gap)))
                    ((ly:grob? valid-end-lyric)
-                    (let ((eext (ly:grob-extent valid-end-lyric common-x X)))
-                      (- (if (interval-empty? eext)
-                             (ly:grob-relative-coordinate valid-end-lyric common-x X)
-                             (car eext))
-                         lc-tie-right-gap)))
+                    (let* ((eext (ly:grob-extent valid-end-lyric common-x X))
+                           (x-center
+                            (if (interval-empty? eext)
+                                (ly:grob-relative-coordinate valid-end-lyric common-x X)
+                                (* 0.5 (+ (car eext) (cdr eext))))))
+                      (if (null? same-dir-starts)
+                          x-center
+                          (let ((min-start-x
+                                 (let loop ((st same-dir-starts) (acc #f))
+                                   (if (null? st)
+                                       acc
+                                       (let* ((si (car st))
+                                              (smode (list-ref si 0))
+                                              (spref (list-ref si 1))
+                                              (starg (list-ref si 2))
+                                              (sv (call-with-values
+                                                      (lambda ()
+                                                        (lc-measure-start valid-end-lyric common-x
+                                                                          smode spref starg))
+                                                    list))
+                                              (sx (cond
+                                                   ((eq? smode 'chord)
+                                                    (if (pair? (cadr sv))
+                                                        (car (cadr sv))
+                                                        (car sv)))
+                                                   ((eq? smode 'single)
+                                                    (+ (car sv) (* 0.5 lc-tie-junction-gap)))
+                                                   (else (car sv)))))
+                                         (loop (cdr st)
+                                               (if acc (min acc sx) sx)))))))
+                            (if min-start-x
+                                (min x-center (- min-start-x lc-tie-junction-gap))
+                                x-center)))))
                    ((ly:grob? valid-end-mus)
                     (ly:grob-relative-coordinate valid-end-mus common-x X))
                    (else
@@ -616,7 +657,7 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
       (define (cluster-add-lyric! lg)
         (when (and cluster-box (ly:grob? lg))
           (set-car! cluster-box (cons lg (car cluster-box)))))
-      (define (finish-tie! trans id col mus-col lyric end-is-bar)
+      (define (finish-tie! trans id col mus-col lyric end-is-bar same-dir-starts)
         (let ((entry (hashv-ref active-ties id #f)))
           (when entry
             (let* ((sp (car entry))
@@ -624,6 +665,7 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
               (set! det (acons 'end-lyric lyric det))
               (set! det (acons 'end-mus-col mus-col det))
               (set! det (acons 'end-is-bar end-is-bar det))
+              (set! det (acons 'same-dir-starts same-dir-starts det))
               (ly:grob-set-property! sp 'details det)
               (ly:spanner-set-bound! sp RIGHT col)
               (ly:engraver-announce-end-grob trans sp '())
@@ -662,43 +704,78 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
                     (set! new-ties (cons (cons id (cons sp det)) new-ties)))))))
        (cons 'on-timestep
              (lambda (trans mus-col cmd-col step-lyric)
-               ;; 1. Fermer les liaisons qui s'achevent a ce pas de temps.
-               ;; Borne RIGHT systematiquement sur cmd-col (NonMusicalPaperColumn,
-               ;; toujours breakable : evite tout debordement apres un saut de
-               ;; ligne sur barre de reprise et toute colonne finale non breakable).
-               (for-each
-                (lambda (stop-info)
-                  (let* ((id (car stop-info))
-                         (at-bar (cadr stop-info))
-                         (col (if (ly:grob? cmd-col) cmd-col mus-col)))
-                    (finish-tie! trans id col
-                                 (if at-bar #f mus-col)
-                                 (if at-bar #f step-lyric)
-                                 at-bar)))
-                (reverse step-stops))
-               ;; 2. Reinitialiser le cluster vertical si plus aucune liaison active.
-               (when (= (hash-count (const #t) active-ties) 0)
-                 (set! cluster-box #f))
-               (when (or (> (hash-count (const #t) active-ties) 0)
-                         (not (null? new-ties)))
-                 (ensure-cluster!)
-                 (cluster-add-lyric! step-lyric))
-               ;; 3. Finaliser les nouvelles liaisons demarrees a ce pas de temps.
-               (for-each
-                (lambda (item)
-                  (let* ((id (car item))
-                         (entry (cdr item))
-                         (sp (car entry))
-                         (det (cdr entry)))
-                    (set! det (acons 'start-lyric step-lyric
-                                     (assq-remove! det 'start-lyric)))
-                    (set! det (acons 'cluster-lyrics cluster-box
-                                     (assq-remove! det 'cluster-lyrics)))
-                    (set-cdr! entry det)
-                    (ly:grob-set-property! sp 'details det)
-                    (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
-                    (hashv-set! active-ties id entry)))
-                (reverse new-ties))
+               ;; Recenser les directions (DOWN / UP) des liaisons qui s'achevent
+               ;; et de celles qui demarrent sur cette meme colonne, afin d'eviter
+               ;; tout chevauchement entre fin et debut d'un meme cote.
+               (let ((starts-down '())
+                     (starts-up '())
+                     (has-stop-down #f)
+                     (has-stop-up #f))
+                 (for-each
+                  (lambda (item)
+                    (let* ((det (cdr (cdr item)))
+                           (sl (or (assq-ref det 'slot) 1))
+                           (info (list (or (assq-ref det 'mode) 'single)
+                                       (assq-ref det 'prefix)
+                                       (assq-ref det 'target))))
+                      (if (or (= sl 1) (= sl 3))
+                          (set! starts-down (cons info starts-down))
+                          (set! starts-up (cons info starts-up)))))
+                  new-ties)
+                 ;; 1. Fermer les liaisons qui s'achevent a ce pas de temps.
+                 ;; Borne RIGHT systematiquement sur cmd-col (NonMusicalPaperColumn,
+                 ;; toujours breakable : evite tout debordement apres un saut de
+                 ;; ligne sur barre de reprise et toute colonne finale non breakable).
+                 (for-each
+                  (lambda (stop-info)
+                    (let* ((id (car stop-info))
+                           (at-bar (cadr stop-info))
+                           (entry (hashv-ref active-ties id #f))
+                           (sl (if entry (or (assq-ref (cdr entry) 'slot) 1) 1))
+                           (down? (or (= sl 1) (= sl 3)))
+                           (same-starts (if at-bar
+                                            '()
+                                            (if down? starts-down starts-up)))
+                           (col (if (ly:grob? cmd-col) cmd-col mus-col)))
+                      (when (and entry (not at-bar))
+                        (if down?
+                            (set! has-stop-down #t)
+                            (set! has-stop-up #t)))
+                      (finish-tie! trans id col
+                                   (if at-bar #f mus-col)
+                                   (if at-bar #f step-lyric)
+                                   at-bar
+                                   same-starts)))
+                  (reverse step-stops))
+                 ;; 2. Reinitialiser le cluster vertical si plus aucune liaison active.
+                 (when (= (hash-count (const #t) active-ties) 0)
+                   (set! cluster-box #f))
+                 (when (or (> (hash-count (const #t) active-ties) 0)
+                           (not (null? new-ties)))
+                   (ensure-cluster!)
+                   (cluster-add-lyric! step-lyric))
+                 ;; 3. Finaliser les nouvelles liaisons demarrees a ce pas de temps.
+                 (for-each
+                  (lambda (item)
+                    (let* ((id (car item))
+                           (entry (cdr item))
+                           (sp (car entry))
+                           (det (cdr entry))
+                           (sl (or (assq-ref det 'slot) 1))
+                           (same-stop (if (or (= sl 1) (= sl 3))
+                                          has-stop-down
+                                          has-stop-up)))
+                      (set! det (acons 'start-lyric step-lyric
+                                       (assq-remove! det 'start-lyric)))
+                      (set! det (acons 'cluster-lyrics cluster-box
+                                       (assq-remove! det 'cluster-lyrics)))
+                      (set! det (acons 'has-same-dir-stop same-stop
+                                       (assq-remove! det 'has-same-dir-stop)))
+                      (set-cdr! entry det)
+                      (ly:grob-set-property! sp 'details det)
+                      (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
+                      (hashv-set! active-ties id entry)))
+                  (reverse new-ties)))
                (set! new-ties '())
                (set! step-stops '())))
        (cons 'on-finalize
@@ -706,7 +783,7 @@ _SCHEME_COUCHE_LIAISONS = r"""  ;; --- Couche d'annotations : liaisons de tenue 
                (when (ly:grob? cmd-col)
                  (let ((ids '()))
                    (hash-for-each (lambda (id _entry) (set! ids (cons id ids))) active-ties)
-                   (for-each (lambda (id) (finish-tie! trans id cmd-col #f #f #t)) ids))))))))
+                   (for-each (lambda (id) (finish-tie! trans id cmd-col #f #f #t '())) ids))))))))
 
   (lc-register-annotation-layer! lc-make-ties-layer)
 

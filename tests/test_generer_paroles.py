@@ -257,7 +257,7 @@ def test_charger_regles_erreurs_explicites(tmp_path: Path, contenu: str) -> None
 
 def test_charger_regles_valeurs_vides_ignorees(tmp_path: Path) -> None:
     fichier = tmp_path / "regles.txt"
-    fichier.write_text("do4 =\n", encoding="utf-8")
+    fichier.write_text("repli = ✕\ndo4 =\n", encoding="utf-8")
     regles = gp.charger_regles(fichier)
 
     # Aucune entrée fantôme : ni symbole, ni collision.
@@ -267,7 +267,7 @@ def test_charger_regles_valeurs_vides_ignorees(tmp_path: Path) -> None:
 
     # La hauteur déclenche le repli et apparaît dans le rapport.
     do4 = note(60, 0, 0)
-    assert gp.formater_groupe([do4], regles) == gp.citer_parole("?c'")
+    assert gp.formater_groupe([do4], regles) == gp.citer_parole("✕")
     extraction = gp.Extraction(
         version="2.24.4",
         end=Fraction(1),
@@ -336,20 +336,51 @@ def test_charger_regles_ornements_erreurs(
         gp.charger_regles(fichier)
 
 
-def test_regles_fichier_reel_couverture_complete() -> None:
-    # ``regles.txt`` est librement édité par l'utilisateur : seules la couverture
-    # chromatique complète et les invariants de format sont vérifiés ici, jamais
-    # la valeur d'un glyphe particulier.
+def test_regles_fichier_reel_hauteurs_affichables() -> None:
+    # ``regles.txt`` est librement édité par l'utilisateur : toute hauteur
+    # 33..84 doit produire un symbole affichable, défini ou repli ✕, sans
+    # jamais lever d'exception.
     regles = gp.charger_regles(REGLES)
 
-    assert set(regles.symboles) == set(range(33, 85))
-    assert len(regles.symboles) == 52
+    sans_symbole: list[int] = []
+    for midi in range(33, 85):
+        rendu = gp.formater_groupe([note(midi, 0, 0)], regles)
+        attendu = regles.symboles.get(midi, regles.repli)
+        assert rendu == gp.citer_parole(attendu)
+        if midi not in regles.symboles:
+            sans_symbole.append(midi)
+
+    # Trace des hauteurs actuellement sans symbole, sans compléter regles.txt :
+    # la1/la#1/si1 commentés (l.55-57) et do4 générique absent (seules les
+    # règles ClefFa/ClefSol do4 existent, l.87-88).
+    assert sans_symbole == [33, 34, 35, 60]
     assert all(symbole for symbole in regles.symboles.values())
     assert regles.doublons_hauteurs == []
-    assert regles.repli == "?{note}"
+    assert regles.repli == "✕"
     assert {"trill", "prall"} <= set(regles.ornements)
     assert regles.ornements["trill"] == gp.RegleOrnement("trill", 1, (0, 1, 0))
     assert regles.ornements["prall"] == gp.RegleOrnement("prall", 1, (0, 1, 0))
+
+
+def test_regles_reelles_repli_croix() -> None:
+    # Le repli du fichier réel est la chaîne littérale ✕, sans placeholder ;
+    # une hauteur absente des règles l'affiche tel quel.
+    regles = gp.charger_regles(REGLES)
+    assert regles.repli == "✕"
+    absente = note(90, 1, 2)  # hors plage 33..84 couverte par regles.txt
+    assert gp._symbole(absente, regles) == "✕"
+    assert gp.formater_groupe([absente], regles) == gp.citer_parole("✕")
+
+
+def test_regles_reelles_nouveaux_symboles() -> None:
+    # Trois glyphes imposés par la fiche, lus depuis lilypond/regles.txt réel.
+    # Convention du projet (regles.txt l.13) : les hauteurs sont désignées par
+    # leur nom, sans MIDI codé en dur dans le test.
+    regles = gp.charger_regles(REGLES)
+    for nom, attendu in (("ré#3", "❟"), ("sol3", "◦"), ("ré#4", "❜")):
+        midi = gp.normaliser_hauteur(nom)
+        assert midi is not None
+        assert regles.symboles[midi] == attendu
 
 
 def test_noms_alterations_lyp_ton_vers_demitons() -> None:
@@ -700,11 +731,21 @@ def test_reference_extraction(extraction_reference: gp.Extraction) -> None:
     assert sum(1 for n in extraction.notes if n.duree == Fraction(1, 32)) == 4
 
 
+def _symbole_affiche(regles: gp.Regles, midi: int, clef: str = "") -> str:
+    """Symbole attendu pour ``midi`` : clef, générique, puis repli (sans KeyError)."""
+
+    if clef in ("fa", "sol"):
+        specifiques = regles.symboles_clef.get(clef, {})
+        if midi in specifiques:
+            return specifiques[midi]
+    return regles.symboles.get(midi, regles.repli)
+
+
 def _parole_attendue(regles: gp.Regles, midis: tuple[int, ...]) -> str:
-    """Syllabe attendue, construite depuis ``regles.symboles`` (éditable)."""
+    """Syllabe attendue, construite depuis les règles (repli compris)."""
 
     ordre = sorted(midis, reverse=regles.ordre_groupe != "grave_aigu")
-    symboles = [regles.symboles[midi] for midi in ordre]
+    symboles = [_symbole_affiche(regles, midi) for midi in ordre]
     if len(symboles) == 1:
         return gp.citer_parole(symboles[0])
     return gp.citer_parole(
@@ -732,12 +773,12 @@ def _markup_attendu(
     if len(ordre) > 1:
         fragments.append(gp.citer_parole(regles.groupe_debut))
     for _, principal, suite in ordre:
-        fragments.append(gp.citer_parole(regles.symboles[principal]))
+        fragments.append(gp.citer_parole(_symbole_affiche(regles, principal)))
         if suite is not None:
             fragments.append(
                 "\\lower #0.4 \\fontsize #-3 "
                 + gp.citer_parole(
-                    "".join(regles.symboles[midi] for midi in suite)
+                    "".join(_symbole_affiche(regles, midi) for midi in suite)
                 )
             )
     if len(ordre) > 1:
@@ -3061,7 +3102,6 @@ def test_inversion_symboles_c_majeur_et_re_mineur(
 
 
 def test_inversion_toutes_octaves_re_mineur(regles_reference: gp.Regles) -> None:
-    symboles = regles_reference.symboles
     for octave in (1, 2, 3, 4, 5):
         si_bemol = 12 * (octave + 1) + 10
         si_naturel = si_bemol + 1
@@ -3078,8 +3118,12 @@ def test_inversion_toutes_octaves_re_mineur(regles_reference: gp.Regles) -> None
         note_naturelle = note_avec_armure(
             si_naturel, 6, octave - 4, Fraction(0), key_alts=ARMURE_RE_MINEUR
         )
-        assert gp._symbole(note_bemol, regles_reference) == symboles[si_naturel]
-        assert gp._symbole(note_naturelle, regles_reference) == symboles[si_bemol]
+        assert gp._symbole(note_bemol, regles_reference) == _symbole_affiche(
+            regles_reference, si_naturel
+        )
+        assert gp._symbole(note_naturelle, regles_reference) == _symbole_affiche(
+            regles_reference, si_bemol
+        )
 
 
 def test_inversion_armures_dieses() -> None:
@@ -3182,7 +3226,6 @@ SOURCE_CHANGEMENT_ARMURE = r"""\version "2.24.4"
 @besoin_lilypond
 def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
     regles = gp.charger_regles(REGLES)
-    symboles = regles.symboles
 
     _, _, compilation, bloc_inverse, _ = _generer_et_compiler(
         tmp_path,
@@ -3204,20 +3247,35 @@ def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
     assert not compilation_brute.barcheck
 
     # Do majeur : aucune altération, identique dans les deux modes.
+    # La portée est en clef de sol : do4 suit la règle ClefSol du fichier réel.
     do_majeur = (
-        f'"{symboles[60]}"4 "{symboles[62]}"4 '
-        f'"{symboles[64]}"4 "{symboles[65]}"4'
+        f'"{_symbole_affiche(regles, 60, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 62, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 64, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 65, "sol")}"4'
     )
     assert do_majeur in bloc_inverse
     assert do_majeur in bloc_brut
 
     # Ré mineur : sib3 (58) <-> si3 (59) sous inversion.
-    assert f'"{symboles[58]}"4 "{symboles[59]}"4' in bloc_inverse
-    assert f'"{symboles[59]}"4 "{symboles[58]}"4' in bloc_brut
+    assert (
+        f'"{_symbole_affiche(regles, 58, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 59, "sol")}"4'
+    ) in bloc_inverse
+    assert (
+        f'"{_symbole_affiche(regles, 59, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 58, "sol")}"4'
+    ) in bloc_brut
 
     # Sol majeur : fa <-> fa# sous inversion.
-    assert f'"{symboles[66]}"4 "{symboles[65]}"4' in bloc_inverse
-    assert f'"{symboles[65]}"4 "{symboles[66]}"4' in bloc_brut
+    assert (
+        f'"{_symbole_affiche(regles, 66, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 65, "sol")}"4'
+    ) in bloc_inverse
+    assert (
+        f'"{_symbole_affiche(regles, 65, "sol")}"4 '
+        f'"{_symbole_affiche(regles, 66, "sol")}"4'
+    ) in bloc_brut
 
 
 SOURCE_CLI_RE_MINEUR = r"""\version "2.24.4"
@@ -3555,7 +3613,7 @@ def test_resolution_clefsol_prioritaire_sur_generique(tmp_path: Path) -> None:
 
 def test_resolution_clefs_sans_generique_et_clef_dut(tmp_path: Path) -> None:
     fichier = _ecrire_regles_clefs(
-        tmp_path, ["ClefFa do4 = f", "ClefSol do4 = s"]
+        tmp_path, ["repli = ✕", "ClefFa do4 = f", "ClefSol do4 = s"]
     )
     regles = gp.charger_regles(fichier)
 
@@ -3570,7 +3628,7 @@ def test_resolution_clefs_sans_generique_et_clef_dut(tmp_path: Path) -> None:
     # Clef d'ut (ou indéterminée) : aucune règle spécifique, repli générique.
     en_ut = note(60, 0, 0, clef="")
     assert gp._resoudre_symbole(en_ut, regles) == (None, None)
-    assert gp._symbole(en_ut, regles) == "?c'"
+    assert gp._symbole(en_ut, regles) == "✕"
 
 
 def test_resolution_clef_avec_inversion_armure(tmp_path: Path) -> None:
@@ -3654,6 +3712,27 @@ def test_groupe_accord_multi_clefs(tmp_path: Path) -> None:
     assert gp.formater_groupe([do_fa, sol_sol], regles) == gp.citer_parole(
         "(FS)"
     )
+
+
+def test_groupe_multi_clefs_ordre_global_grave_aigu() -> None:
+    # Le tri porte sur le MIDI absolu, jamais sur l'espace de clef : les
+    # symboles générique / ClefFa / ClefSol s'intercalent strictement du grave
+    # vers l'aigu, quelle que soit la clef de chaque note.
+    regles = gp.Regles(
+        symboles={60: "g", 62: "f"},
+        symboles_clef={
+            "fa": {61: "F", 62: "F2"},
+            "sol": {63: "S", 64: "S2"},
+        },
+    )
+    notes = [
+        note(64, 2, 0, clef="sol"),
+        note(60, 0, 0, clef=""),
+        note(63, 1, 0, alteration=Fraction(1, 2), clef="sol"),
+        note(62, 1, 0, clef="fa"),
+        note(61, 0, 0, alteration=Fraction(1, 2), clef="fa"),
+    ]
+    assert gp.formater_groupe(notes, regles) == gp.citer_parole("(gFF2SS2)")
 
 
 def test_parser_tsv_colonne_clef_et_retrocompatibilite() -> None:
@@ -4375,7 +4454,8 @@ def test_options_annotations_et_preambule_modulaire() -> None:
     assert "lc-lyric-annotations-engraver" in preambule
     assert "lc-register-annotation-layer!" in preambule
     assert "lc-tie-thickness-factor 0.55" in preambule
-    assert "lc-tie-outer-factor (/ 5 3)" in preambule
+    assert "lc-tie-outer-factor 2.0" in preambule
+    assert "lc-tie-junction-gap 0.36" in preambule
     assert "bracket-flare '(0 . 0)" in preambule
 
     # Suppression idempotente du préambule (LF et CRLF).

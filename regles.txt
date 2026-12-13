@@ -5,7 +5,7 @@
 #   - commentaires : ligne commençant par # (après espaces) ;
 #   - syntaxe     : clé = valeur (séparation sur le premier =) ;
 #   - une ligne de hauteur laissée vide après = (ex. « do4 = ») est ignorée
-#     jusqu'à ce qu'elle soit complétée : aucun symbole, repli ?{note} utilisé ;
+#     jusqu'à ce qu'elle soit complétée : aucun symbole, repli ✕ utilisé ;
 #   - la valeur peut être entourée de guillemets doubles pour un espace littéral ;
 #   - # n'est PAS un commentaire en milieu de ligne : il peut être un symbole.
 #
@@ -33,7 +33,7 @@
 groupe_debut = (
 groupe_fin   = )
 ordre_groupe = grave_aigu
-repli        = ?{note}
+repli        = ✕
 
 # ---------------------------------------------------------------------------
 # Ornements baroques (extensible : une ligne par ornement LilyPond) :
@@ -49,7 +49,7 @@ ornement.prall = +1 | 0 +1 0
 # ---------------------------------------------------------------------------
 # Liste chromatique continue la1 (MIDI 33) → do6 (MIDI 84).
 # Compléter les lignes vides après = ; une ligne vide est ignorée et affiche
-# le repli ?{note} dans le rapport « Hauteurs sans symbole ».
+# le repli ✕ dans le rapport « Hauteurs sans symbole ».
 # ---------------------------------------------------------------------------
 
 #la1   = ⥢
@@ -74,11 +74,11 @@ si2   = i
 do3   = a
 do#3  = j
 ré3   = u
-ré#3  = ,
+ré#3  = ❟
 mi3   = o
 fa3   = ⥔
 fa#3  = ⥣
-sol3  = .
+sol3  = ◦
 sol#3 = ?
 la3   = é
 la#3  = 4
@@ -88,7 +88,7 @@ ClefSol do4   = ⇁
 ClefFa do4    = à
 do#4  = ↹
 ré4   = d
-ré#4  = ’
+ré#4  = ❜
 mi4   = h
 fa4   = c
 fa#4  = 6
