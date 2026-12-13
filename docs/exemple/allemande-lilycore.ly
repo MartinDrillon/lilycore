@@ -506,19 +506,19 @@ global = {
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAuto = \lyricmode {
-  "⥎"16 "t"16 "g"16 "n"16 "⥎"16 "c"16 "⥎"16 "d"16 "(u⥙)"16 "(⥔r)"16 "(.n)"16 |
-  \markup \concat { "(" "é" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "o"16 "(j⥎)"16 "o"16 "e"16 "r"16 "(él)"16 "g"16 "(bn)"16 "v"16 "(d⥙)"16 "v"16 \markup \concat { "(" "d" \lower #0.4 \fontsize #-3 "↹d↹" "r" ")" }16 "l"16 "(év)"16 "l"16 |
-  \markup \concat { "(" "d" "v" \lower #0.4 \fontsize #-3 "⥙v⥙" ")" }16 "é"16 "(⥔n)"16 "é"16 "u"16 "⥎"16 "(d⥤)"16 "⥎"16 "(hz)"16 "⥤"16 "(dc)"16 "⥤"16 "(àh)"16 "n"16 "(as)"16 "⥤"16 |
-  \markup \concat { "(" "⥔" "t" \lower #0.4 \fontsize #-3 "⥎t⥎" ")" }16 "."16 "(éc)"16 "."16 "⥔"16 "(ég)"16 "(on)"16 "(ér)"16 "(u⥙)"16 "r"16 "(on)"16 "⥙"16 "(⥔t)"16 "⥙"16 "(u⥎)"16 "⥙"16 |
-  \markup \concat { "(" "o" "⥎" \lower #0.4 \fontsize #-3 "ƒ⥎ƒ" ")" }16 "(⥔t)"16 "(os)"16 "(un)"16 "(jr)"16 "o"16 "(éz)"16 "j"16 \markup \concat { "(" "u" "z" \lower #0.4 \fontsize #-3 "6z6" ")" }16 "(o⥎)"16 "(ut)"16 "(as)"16 "(in)"16 "a"16 "(ic)"16 "e"16 |
+  "⥎"16 "t"16 "g"16 "n"16 "⥎"16 "c"16 "⥎"16 "d"16 "(u⥕)"16 "(⥘r)"16 "(.n)"16 |
+  \markup \concat { "(" "é" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "o"16 "(j⥎)"16 "o"16 "e"16 "r"16 "(él)"16 "g"16 "(bn)"16 "v"16 "(d⥕)"16 "v"16 \markup \concat { "(" "d" \lower #0.4 \fontsize #-3 "↹d↹" "r" ")" }16 "l"16 "(év)"16 "l"16 |
+  \markup \concat { "(" "d" "v" \lower #0.4 \fontsize #-3 "⥕v⥕" ")" }16 "é"16 "(⥘n)"16 "é"16 "u"16 "⥎"16 "(d⥤)"16 "⥎"16 "(hz)"16 "⥤"16 "(dc)"16 "⥤"16 "(àh)"16 "n"16 "(as)"16 "⥤"16 |
+  \markup \concat { "(" "⥘" "t" \lower #0.4 \fontsize #-3 "⥎t⥎" ")" }16 "."16 "(éc)"16 "."16 "⥘"16 "(ég)"16 "(on)"16 "(ér)"16 "(u⥕)"16 "r"16 "(on)"16 "⥕"16 "(⥘t)"16 "⥕"16 "(u⥎)"16 "⥕"16 |
+  \markup \concat { "(" "o" "⥎" \lower #0.4 \fontsize #-3 "ƒ⥎ƒ" ")" }16 "(⥘t)"16 "(os)"16 "(un)"16 "(jr)"16 "o"16 "(éz)"16 "j"16 \markup \concat { "(" "u" "z" \lower #0.4 \fontsize #-3 "6z6" ")" }16 "(o⥎)"16 "(ut)"16 "(as)"16 "(in)"16 "a"16 "(ic)"16 "e"16 |
   \markup \concat { "(" "e" \lower #0.4 \fontsize #-3 "wew" "h" ")" }16 "s"16 "(ot)"16 "n"16 "(es)"16 "t"16 "(i⥎)"16 "ƒ"16 "(a⥎)"16 "r"16 "(ul)"16 "s"16 "(ot)"16 "l"16 "(èn)"16 "k"16 |
-  \lcTieStart #1 #1 #'partial "(" "i" \markup \concat { "(" "i" \lower #0.4 \fontsize #-3 "eie" "l" ")" }16 "r"16 "g"16 "r"16 "(✕⥎)"16 \lcTieStop #1 ##f "l"16 "v"16 "l"16 \markup \concat { "v" \lower #0.4 \fontsize #-3 "⥥v⥥" }16 "d"16 "(àn)"16 "d"16 \markup \concat { "(" "à" \lower #0.4 \fontsize #-3 "bàb" "v" ")" }16 "n"16 "(.t)"16 "⥙"16 |
-  \markup \concat { "(" "à" "⥙" \lower #0.4 \fontsize #-3 "r⥙r" ")" }16 "."16 "(os)"16 "4"16 "é"16 "x"16 "(ov)"16 "ç"16 "(⥔l)"16 "r"16 "(e⥙)"16 "⥎"16 "(⥢z)"16 "⥙"16 "(a⥤)"16 "r"16 |
-  \markup \concat { "(" "." \lower #0.4 \fontsize #-3 "⥔.⥔" "⥙" ")" }16 "r"16 "⥙"16 "v"16 "(⥣l)"16 "é"16 "(d⥎)"16 "u"16 "(.⥤)"16 "(én)"16 "(.⥤)"16 "(⥣n)"16 "(ov)"16 "(.z)"16 "(àv)"16 "(az)"16 |
-  "(⥔⥎)"16 "(.s)"16 "(⥔⥎)"16 "(os)"16 "(u⥙)"16 "⥔"16 "(4c)"16 "⥢"16 "(oz)"16 "(⥔t)"16 "(oz)"16 "(ut)"16 "(jr)"16 "(oh)"16 "(ér)"16 "(eh)"16 |
-  "(uc)"16 "⥎"16 "(ac)"16 "⥎"16 "(⥢n)"16 "⥙"16 "(qr)"16 "n"16 \markup \concat { "(" "e" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "é"16 "."16 "(én)"16 \markup \concat { "(" "⥔" "r" \lower #0.4 \fontsize #-3 "nrn" ")" }16 "é"16 "⥔"16 "(ég)"32 "n"32 |
+  \lcTieStart #1 #1 #'partial "(" "i" \markup \concat { "(" "i" \lower #0.4 \fontsize #-3 "eie" "l" ")" }16 "r"16 "g"16 "r"16 "(✕⥎)"16 \lcTieStop #1 ##f "l"16 "v"16 "l"16 \markup \concat { "v" \lower #0.4 \fontsize #-3 "⥥v⥥" }16 "d"16 "(àn)"16 "d"16 \markup \concat { "(" "à" \lower #0.4 \fontsize #-3 "bàb" "v" ")" }16 "n"16 "(.t)"16 "⥕"16 |
+  \markup \concat { "(" "à" "⥕" \lower #0.4 \fontsize #-3 "r⥕r" ")" }16 "."16 "(os)"16 "4"16 "é"16 "x"16 "(ov)"16 "ç"16 "(⥘l)"16 "r"16 "(e⥕)"16 "⥎"16 "(⥢z)"16 "⥕"16 "(a⥤)"16 "r"16 |
+  \markup \concat { "(" "." \lower #0.4 \fontsize #-3 "⥘.⥘" "⥕" ")" }16 "r"16 "⥕"16 "v"16 "(⥣l)"16 "é"16 "(d⥎)"16 "u"16 "(.⥤)"16 "(én)"16 "(.⥤)"16 "(⥣n)"16 "(ov)"16 "(.z)"16 "(àv)"16 "(az)"16 |
+  "(⥘⥎)"16 "(.s)"16 "(⥘⥎)"16 "(os)"16 "(u⥕)"16 "⥘"16 "(4c)"16 "⥢"16 "(oz)"16 "(⥘t)"16 "(oz)"16 "(ut)"16 "(jr)"16 "(oh)"16 "(ér)"16 "(eh)"16 |
+  "(uc)"16 "⥎"16 "(ac)"16 "⥎"16 "(⥢n)"16 "⥕"16 "(qr)"16 "n"16 \markup \concat { "(" "e" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "é"16 "."16 "(én)"16 \markup \concat { "(" "⥘" "r" \lower #0.4 \fontsize #-3 "nrn" ")" }16 "é"16 "⥘"16 "(ég)"32 "n"32 |
   "(jr)"16 "o"16 "(é⥎)"16 "o"16 "a"16 "r"16 "(é⥥)"16 "n"16 \markup \concat { "(" "⥢" "l" \lower #0.4 \fontsize #-3 "vlv" ")" }16 "u"16 "."16 "(il)"16 \markup \concat { "(" "e" "m" \lower #0.4 \fontsize #-3 "lml" ")" }16 "."16 "⥣"16 "(uv)"32 "l"32 |
-  "(qç)"16 "u"16 "."16 "(⥔l)"16 "(ov)"16 "(u⥙)"16 "(jr)"16 "(in)"16 \markup \concat { "(" "e" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "⥎"16 "(yn)"16 "c"16 "(qh)"16 "n"16 "(ez)"16 "g"16 |
+  "(qç)"16 "u"16 "."16 "(⥘l)"16 "(ov)"16 "(u⥕)"16 "(jr)"16 "(in)"16 \markup \concat { "(" "e" "n" \lower #0.4 \fontsize #-3 "gng" ")" }16 "⥎"16 "(yn)"16 "c"16 "(qh)"16 "n"16 "(ez)"16 "g"16 |
   \lcTieStart #2 #1 #'partial "(" "o" \markup \concat { "(" "o" \lower #0.4 \fontsize #-3 "uou" "n" ")" }16 "⥎"16 "c"16 "⥎"16 "(pd)"16 \lcTieStop #2 ##t
 }
 
