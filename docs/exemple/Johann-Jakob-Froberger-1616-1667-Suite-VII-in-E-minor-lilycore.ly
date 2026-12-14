@@ -697,36 +697,36 @@ mg =  { \simultaneous { \bas \ten } }
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoA = \lyricmode {
   "z"8 |
-  "(obhz)"2 \lcTieStart #1 #1 #'single "" "a" "a"8 "t"8 "h"8. "c"16 |
-  "(oz)"8 "h"8 "b"8. "↹"16 \lcTieStop #1 ##f \lcTieStart #2 #1 #'partial "(" "i" \lcTieStart #3 #2 #'partial "(i’" "c" "(i’c)"8 "b"8 "⥘"8. "é"16 |
+  "(obhz)"2 \lcTieStart #1 #1 #'single "" "è" "è"8 "t"8 "h"8. "c"16 |
+  "(oz)"8 "h"8 "b"8. "↹"16 \lcTieStop #1 ##f \lcTieStart #2 #1 #'partial "(" "i" \lcTieStart #3 #2 #'partial "(i❜" "c" "(i❜c)"8 "b"8 "⥘"8. "é"16 |
   \lcTieStart #4 #3 #'single "" "." "."8 "b"8 \lcTieStop #3 ##f \lcTieStart #5 #2 #'single "" "h" "h"8 \lcTieStop #4 ##f "é"16 "o"16 \lcTieStop #2 ##f \lcTieStart #6 #1 #'partial "(" "i" "(i⥘)"8 \lcTieStop #5 ##f "c"16 "↹"16 \lcTieStart #7 #2 #'partial "(" "b" \lcTieStart #8 #3 #'partial "(b" "d" "(bd)"8 \lcTieStop #6 ##f "a"16 "e"16 |
-  \lcTieStart #9 #1 #'partial "(w" "o" "(wo)"8 \lcTieStop #8 ##f "h"16 \lcTieStop #7 ##f "b"16 "(eb⥓)"8 "é"16 \lcTieStop #9 ##f "⥘"16 "(a.b)"16 "b"16 "⥓"16 "d"16 "(.h)"8 "(éc)"8 |
+  \lcTieStart #9 #1 #'partial "(w" "o" "(wo)"8 \lcTieStop #8 ##f "h"16 \lcTieStop #7 ##f "b"16 "(eb⥓)"8 "é"16 \lcTieStop #9 ##f "⥘"16 "(è.b)"16 "b"16 "⥓"16 "d"16 "(.h)"8 "(éc)"8 |
   "(bz)"16 "i"16 "a"16 "u"16 "o"8 "(⥘⥎)"8 \lcTieStart #10 #1 #'partial "(." "t" "(.t)"8 "h"8 "b"8. "↹"16 |
   "(⥘d)"8 "↹"8 \lcTieStop #10 ##f \lcTieStart #11 #1 #'partial "(" "c" "(c⥎)"8 "⥘"8 "(bz)"8 \lcTieStop #11 ##f "c"8 "(↹h)"8. "b"32 "↹"32 |
   "(dc)"8 "i"8 "(o⥓z)"8. "(⥘⥎)"16 \lcTieStart #12 #1 #'partial "(." "b" "(.bt)"8 "r"8 "t"8. "g"16 |
   "(⥘n)"8 \lcTieStop #12 ##f \lcTieStart #13 #1 #'partial "(" "b" "(br)"16 "n"16 "g"8 \lcTieStop #13 ##f "4"16 "g"16 "(ibn)"8 "t"8 "c"8. "z"16 |
-  "(u⥎n)"8 "d"8 "⥎"8 "s"8 \lcTieStart #14 #1 #'partial "(oz" "t" "(ozt)"8 "."8 "i"8. "j"16 |
-  \lcTieStart #15 #2 #'partial "(," "c" "(,c)"8 "o"8 \lcTieStop #14 ##f "(⥘⥎)"8 "o"16. ","32 "(oz)"8 \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "h" "h"8 "b"8. "↹"16 |
+  "(y⥎n)"8 "d"8 "⥎"8 "s"8 \lcTieStart #14 #1 #'partial "(qz" "t" "(qzt)"8 "."8 "i"8. "j"16 |
+  \lcTieStart #15 #2 #'partial "(❟" "c" "(❟c)"8 "o"8 \lcTieStop #14 ##f "(⥘⥎)"8 "o"16. "❟"32 "(oz)"8 \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "h" "h"8 "b"8. "↹"16 |
   \lcTieStop #16 ##t \lcTieStart #17 #1 #'partial "(o4↹" "c" "(o4↹c)"8 "⥘"8 \lcTieStart #18 #2 #'partial "(u" "b" "(ub)"8 \lcTieStop #17 ##f "ƒ"32 "⥎"32 "t"16 \lcTieStart #19 #1 #'partial "(" "j" \lcTieStart #20 #3 #'partial "(j" "6" "(j6)"8 \lcTieStart #21 #4 #'single "" "g" "g"8 \lcTieStop #18 ##f "é"16 \lcTieStop #20 ##f \lcTieStart #22 #2 #'single "" "c" "c"16 \lcTieStop #21 ##f \lcTieStart #23 #3 #'single "" "⥎" "⥎"16 "b"16 |
-  "↹"8 \lcTieStop #22 ##f \lcTieStop #23 ##f "(c⥎)"8 "(cz)"8 "h"8 \lcTieStop #19 ##f "(dc)"8 "u"8 "u"8. "o"16 |
+  "↹"8 \lcTieStop #22 ##f \lcTieStop #23 ##f "(c⥎)"8 "(cz)"8 "h"8 \lcTieStop #19 ##f "(dc)"8 "u"8 "y"8. "q"16 |
   "(edh)"16 "o"16 "⥘"16 "."16 "(é↹)"8 "."8 "(u⥘d)"8 "⥎"8 "(j↹h⥤)"8. "⥤"16 |
   "(idt)"8 "c"8 "d"8. "h"16 "(⥢↹c)"8 "⥕"8 "g"8. "r"16 |
-  "(ibcn)"8 "n"8 \lcTieStart #24 #1 #'partial "(" "d" "(dz)"8. "⥎"16 "(ut)"16 "c"16 "z"8 "(iz⥎)"8. "c"16 |
-  \lcTieStop #24 ##t "(.z)"8 \lcTieStart #25 #1 #'single "" "o" "o"8 "u"8 "."8 "(bdz)"4. \lcTieStop #25 ##f "t"8 |
-  \lcTieStart #26 #1 #'partial "(.dz" "t" "(.dzt)"8 "o"8. \lcTieStop #26 ##f "t"16 "⥎"16 "z"16 \lcTieStart #27 #1 #'partial "(u" "⥎" "(u⥎)"8 "d"8 "n"8 \lcTieStop #27 ##f \lcTieStart #28 #1 #'single "" "⥎" "⥎"8 |
+  "(ibcn)"8 "n"8 \lcTieStart #24 #1 #'partial "(" "d" "(dz)"8. "⥎"16 "(ut)"16 "c"16 "z"8 "(pz⥎)"8. "c"16 |
+  \lcTieStop #24 ##t "(.z)"8 \lcTieStart #25 #1 #'single "" "q" "q"8 "u"8 "."8 "(bdz)"4. \lcTieStop #25 ##f "t"8 |
+  \lcTieStart #26 #1 #'partial "(.dz" "t" "(.dzt)"8 "q"8. \lcTieStop #26 ##f "t"16 "⥎"16 "z"16 \lcTieStart #27 #1 #'partial "(y" "⥎" "(y⥎)"8 "d"8 "n"8 \lcTieStop #27 ##f \lcTieStart #28 #1 #'single "" "⥎" "⥎"8 |
   "(id⥎)"8 \lcTieStop #28 ##f "t"16 "s"16 "(bdƒ)"8. "ƒ"16 "(j⥎)"8 "é"8 "h"8 "z"8 |
-  \lcTieStart #29 #1 #'partial "(u" "c" "(uc)"8 "d"8 "⥘"8. "é"16 "(ob)"16 \lcTieStop #29 ##f "c"16 "h"16 \lcTieStart #30 #1 #'single "" "↹" "↹"16 \lcTieStart #31 #2 #'single "" "6" "6"16 \lcTieStop #30 ##f "↹"16 \lcTieStart #32 #1 #'single "" "d" "d"8 |
-  "e"8. \lcTieStop #31 ##f \lcTieStop #32 ##f "(d6)"16 "(édh)"8 "↹"16 "."16 \lcTieStart #33 #1 #'partial "(" "i" \lcTieStart #34 #2 #'partial "(i⥘" "d" "(i⥘d)"8. "u"16 \lcTieStart #35 #3 #'chord "" "" "(.b)"8. \lcTieStop #33 ##f "o"16 |
-  \lcTieStop #34 ##t \lcTieStart #36 #1 #'partial "(" "a" "(ah)"16 \lcTieStop #35 ##f "(.b)"16 "(⥘é)"16. "(o.)"32 "(é⥓)"16 \lcTieStop #36 ##f "a"16 "i"16. "e"32 "(ué⥓c)"8 "d"16 "⥓"16 "(obz)"8 "⥓"16 "d"16 |
-  \lcTieStart #37 #1 #'partial "(u" "d" \lcTieStart #38 #2 #'partial "(ud" "⥎" "(ud⥎)"8 "u"8 "é"16 \lcTieStop #38 ##f "t"16 "⥎"16 "t"16 \lcTieStop #37 ##f "(ud⥎s)"8. "(⥎s)"16 "(odzt)"8 "."16 "v"16 |
+  \lcTieStart #29 #1 #'partial "(u" "c" "(uc)"8 "d"8 "⥘"8. "é"16 "(qb)"16 \lcTieStop #29 ##f "c"16 "h"16 \lcTieStart #30 #1 #'single "" "↹" "↹"16 \lcTieStart #31 #2 #'single "" "6" "6"16 \lcTieStop #30 ##f "↹"16 \lcTieStart #32 #1 #'single "" "d" "d"8 |
+  "e"8. \lcTieStop #31 ##f \lcTieStop #32 ##f "(d6)"16 "(édh)"8 "↹"16 "."16 \lcTieStart #33 #1 #'partial "(" "i" \lcTieStart #34 #2 #'partial "(i⥘" "d" "(i⥘d)"8. "u"16 \lcTieStart #35 #3 #'chord "" "" "(.b)"8. \lcTieStop #33 ##f "q"16 |
+  \lcTieStop #34 ##t \lcTieStart #36 #1 #'partial "(" "a" "(ah)"16 \lcTieStop #35 ##f "(.b)"16 "(⥘é)"16. "(o.)"32 "(é⥓)"16 \lcTieStop #36 ##f "a"16 "i"16. "e"32 "(ué⥓c)"8 "d"16 "⥓"16 "(qbz)"8 "⥓"16 "d"16 |
+  \lcTieStart #37 #1 #'partial "(y" "d" \lcTieStart #38 #2 #'partial "(yd" "⥎" "(yd⥎)"8 "u"8 "é"16 \lcTieStop #38 ##f "t"16 "⥎"16 "t"16 \lcTieStop #37 ##f "(yd⥎s)"8. "(⥎s)"16 "(qdzt)"8 "."16 "v"16 |
   "(.é⥎g)"8. "g"16 "(⥣n)"8 "(or)"8 \lcTieStart #39 #1 #'partial "(u⥎" "⥥" "(u⥎⥥)"16 "é"16 "b"16 "à"16 "d"16 "⥎"16 "t"16 "s"16 |
   \lcTieStart #40 #2 #'partial "(." "⥤" "(.⥤)"16 "d"16 "h"16 "6"16 \lcTieStart #41 #3 #'single "" "z" "z"16 \lcTieStop #40 ##f "⥤"16 \lcTieStop #39 ##f "r"16 "r"16 \lcTieStart #42 #1 #'partial "(é" "⥎" \lcTieStart #43 #2 #'partial "(é⥎g" "r" "(é⥎gr)"16 \lcTieStop #41 ##f "z"16 "6"16 "h"16 "6"16 \lcTieStop #42 ##f \lcTieStart #44 #1 #'single "" "⥎" "⥎"16 \lcTieStop #43 ##f \lcTieStart #45 #2 #'single "" "n" "n"16 "d"16 |
   \lcTieStart #46 #3 #'partial "(e" "h" "(eh)"16 \lcTieStop #44 ##f "ƒ"16 "⥎"16 "t"16 \lcTieStop #45 ##f "(⥎s)"8 \lcTieStop #46 ##f \lcTieStart #47 #1 #'single "" "h" "h"8 \lcTieStart #48 #2 #'partial "(w" "t" "(wt)"8 \lcTieStop #47 ##f "h"8 "d"8 "h"16 "b"16 |
-  \lcTieStart #49 #1 #'partial "(" "e" \lcTieStart #50 #3 #'partial "(e" "⥓" "(e⥓)"8 \lcTieStart #51 #4 #'single "" "h" "h"8 \lcTieStop #48 ##f "⥎"16 \lcTieStop #49 ##f "e"16 "o"16. "3"32 \lcTieStop #50 ##f \lcTieStop #51 ##f \lcTieStart #52 #1 #'partial "(a" "⥓" \lcTieStart #53 #2 #'partial "(a⥓" "h" \lcTieStart #54 #3 #'partial "(a⥓h" "⥎" "(a⥓h⥎)"8 "i"8 "a"16 \lcTieStop #52 ##f "b"16 \lcTieStop #54 ##f "ƒ"16 \lcTieStop #53 ##f "d"16 |
-  \lcTieStart #55 #1 #'partial "(ué↹" "⥎" "(ué↹⥎)"32*5 \lcTieStop #55 ##f "⥎"32 "t"32 "s"32 "n"16 "d"8 "s"16 \lcTieStart #56 #1 #'partial "(w" "d" "(wdt)"32*5 \lcTieStop #56 ##f "b"32 "⥓"32 "d"32 "h"8 "b"16 "d"16 |
-  "(eo⥓)"8 "é"8 "(aoé)"16 "⥎"8 "t"32 "s"32 "(i⥘é’)"8 \lcTieStart #57 #1 #'single "" "t" "t"8 "."32 \lcTieStop #57 ##f "t"32 "g"32 "n"32 "r"8 |
-  "e"8 \lcTieStart #58 #1 #'partial "(" "h" "(hz)"8 "⥎"16 "t"32 "⥎"32 \lcTieStart #59 #2 #'single "" "z" "z"16 \lcTieStop #58 ##f \lcTieStart #60 #1 #'single "" "h" "h"16 "i"8 \lcTieStop #59 ##f \lcTieStop #60 ##f "(hz)"8 "(bhc)"8. "’"16 |
-  "(oh)"8 \lcTieStart #61 #1 #'single "" "a" "a"8 "i"8. "o"16 "(?bh)"4. \lcTieStop #61 ##f \skip 8 |
+  \lcTieStart #49 #1 #'partial "(" "e" \lcTieStart #50 #3 #'partial "(e" "⥓" "(e⥓)"8 \lcTieStart #51 #4 #'single "" "h" "h"8 \lcTieStop #48 ##f "⥎"16 \lcTieStop #49 ##f "e"16 "q"16. "3"32 \lcTieStop #50 ##f \lcTieStop #51 ##f \lcTieStart #52 #1 #'partial "(è" "⥓" \lcTieStart #53 #2 #'partial "(è⥓" "h" \lcTieStart #54 #3 #'partial "(è⥓h" "⥎" "(è⥓h⥎)"8 "p"8 "è"16 \lcTieStop #52 ##f "b"16 \lcTieStop #54 ##f "ƒ"16 \lcTieStop #53 ##f "d"16 |
+  \lcTieStart #55 #1 #'partial "(yé↹" "⥎" "(yé↹⥎)"32*5 \lcTieStop #55 ##f "⥎"32 "t"32 "s"32 "n"16 "d"8 "s"16 \lcTieStart #56 #1 #'partial "(w" "d" "(wdt)"32*5 \lcTieStop #56 ##f "b"32 "⥓"32 "d"32 "h"8 "b"16 "d"16 |
+  "(eo⥓)"8 "é"8 "(aoé)"16 "⥎"8 "t"32 "s"32 "(i⥘é❜)"8 \lcTieStart #57 #1 #'single "" "t" "t"8 "."32 \lcTieStop #57 ##f "t"32 "g"32 "n"32 "r"8 |
+  "e"8 \lcTieStart #58 #1 #'partial "(" "h" "(hz)"8 "⥎"16 "t"32 "⥎"32 \lcTieStart #59 #2 #'single "" "z" "z"16 \lcTieStop #58 ##f \lcTieStart #60 #1 #'single "" "h" "h"16 "i"8 \lcTieStop #59 ##f \lcTieStop #60 ##f "(hz)"8 "(bhc)"8. "❜"16 |
+  "(oh)"8 \lcTieStart #61 #1 #'single "" "è" "è"8 "i"8. "o"16 "(?bh)"4. \lcTieStop #61 ##f \skip 8 |
 }
 
 \score {
@@ -851,22 +851,22 @@ mg =  {
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoB = \lyricmode {
   \skip 8 "h"8 "z"8 "c"16 "h"16 "t"8 "b"8 "(àh)"8 "(b⥎)"16 "é"16 |
-  "(bz)"8 "o"16 "h"16 "(hc)"8. "’"16 "(hz)"8 "o"8 "(.bd)"8 "⥘"16 "(o⥓h)"16 |
+  "(bz)"8 "o"16 "h"16 "(hc)"8. "❜"16 "(hz)"8 "o"8 "(.bd)"8 "⥘"16 "(o⥓h)"16 |
   "(⥘⥓d)"8 "u"16 "(.b)"16 "(ob⥓)"8 "(⥘é)"16 "d"16 "(.éb)"8 "."16 "i"16 "(a.é)"8 "e"16 "(u⥘)"16 |
-  "(o.b)"8 "u"16 \lcTieStart #1 #1 #'single "" "." "."16 "é"8 \lcTieStop #1 ##f "."16 "(⥘d)"16 "(od)"8 "h"8 "(↹z)"8 "c"16 "h"16 |
+  "(q.b)"8 "u"16 \lcTieStart #1 #1 #'single "" "." "."16 "é"8 \lcTieStop #1 ##f "."16 "(⥘d)"16 "(od)"8 "h"8 "(↹z)"8 "c"16 "h"16 |
   \lcTieStart #2 #1 #'partial "(" "u" \lcTieStart #3 #2 #'partial "(ud" "c" "(udc)"8. "é"16 \lcTieStart #4 #3 #'single "" "b" "b"8 \lcTieStop #2 ##f \lcTieStop #3 ##f "(id)"16 "z"16 "(ah)"8 "c"16 "z"16 \lcTieStop #4 ##f \lcTieStart #5 #1 #'partial "(" "é" \lcTieStart #6 #2 #'partial "(é" "⥎" "(é⥎)"32*5 \lcTieStop #6 ##f "z"32 "c"32 "h"32 |
-  "(id)"8 "t"8 \lcTieStop #5 ##f "(?bn)"8 "s"16 "t"16 "(eés)"8 "h"8 "(izt)"8. "’"16 |
-  "(aht)"8 "o"8 "."8 "(⥘⥎)"16 "o"16 "(i⥘’⥎)"8 "t"16 "⥎"16 "(.hz)"8 "é"16 "c"32 "z"32 |
-  "(b’c)"8 \lcTieStart #7 #1 #'single "" "i" "i"8 "⥘"8. \lcTieStart #8 #2 #'single "" "b" "b"16 "(’ct)"2 |
-  \lcTieStop #7 ##t \lcTieStop #8 ##t "c"8 "z"16 "h"16 "(b’)"8 "à"16 "é"16 "(?h)"8 "c"16 "d"16 "(é↹)"8 "d"16 "(.h)"16 |
-  "(i⥘’)"8 "a"16 "e"16 "(wbh)"8 "6"16 "d"16 "(eb⥓)"16 "o"16 "⥘"16 "."16 "é"8. "o"16 |
-  "(⥘é⥓)"8 \lcTieStart #9 #1 #'single "" "u" "u"16 "(.b)"16 "(.é)"8. "⥘"16 \lcTieStop #9 ##f \lcTieStart #10 #1 #'partial "(." "b" "(.b)"8 "o"8 "u"8 "."16 \lcTieStop #10 ##f "b"16 |
-  "(.é↹)"4 "⥘"8 "⥎"16 "’"16 "(.h)"8. \lcTieStart #11 #1 #'single "" "o" "o"16 "(éc)"8. \lcTieStop #11 ##f \lcTieStart #12 #1 #'chord "" "" "(,⥘)"16 |
+  "(id)"8 "t"8 \lcTieStop #5 ##f "(?bn)"8 "s"16 "t"16 "(eés)"8 "h"8 "(izt)"8. "❜"16 |
+  "(aht)"8 "o"8 "."8 "(⥘⥎)"16 "o"16 "(i⥘❜⥎)"8 "t"16 "⥎"16 "(.hz)"8 "é"16 "c"32 "z"32 |
+  "(b❜c)"8 \lcTieStart #7 #1 #'single "" "i" "i"8 "⥘"8. \lcTieStart #8 #2 #'single "" "b" "b"16 "(❜ct)"2 |
+  \lcTieStop #7 ##t \lcTieStop #8 ##t "c"8 "z"16 "h"16 "(b❜)"8 "à"16 "é"16 "(?h)"8 "c"16 "d"16 "(é↹)"8 "d"16 "(.h)"16 |
+  "(i⥘❜)"8 "a"16 "e"16 "(wbh)"8 "6"16 "d"16 "(eb⥓)"16 "o"16 "⥘"16 "."16 "é"8. "o"16 |
+  "(⥘é⥓)"8 \lcTieStart #9 #1 #'single "" "u" "u"16 "(.b)"16 "(.é)"8. "⥘"16 \lcTieStop #9 ##f \lcTieStart #10 #1 #'partial "(." "b" "(.b)"8 "q"8 "u"8 "."16 \lcTieStop #10 ##f "b"16 |
+  "(.é↹)"4 "⥘"8 "⥎"16 "❜"16 "(.h)"8. \lcTieStart #11 #1 #'single "" "o" "o"16 "(éc)"8. \lcTieStop #11 ##f \lcTieStart #12 #1 #'chord "" "" "(❟⥘)"16 |
   \lcTieStart #13 #2 #'single "" "b" "b"8 "t"16 "c"16 \lcTieStop #12 ##f "(oz)"8 "h"16 "b"16 \lcTieStop #13 ##f "(eé↹)"8 "⥎"16 "h"16 "(uc)"8 "d"16 "é"16 |
-  "(ob)"8 "u"8 "."8 "z"16 "b"16 "(e.é↹)"8. "(⥘d)"16 "(o.d)"8 "h"16 "↹"16 |
-  "(u⥘éd)"8 "i"8 "u"8 "n"16 "⥎"16 "(out)"4 "(wo)"8 "h"16 "b"16 |
-  \lcTieStart #14 #1 #'partial "(e" "o" \lcTieStart #15 #2 #'partial "(eo" "⥓" "(eo⥓t)"4. "⥎"16 \lcTieStop #14 ##f \lcTieStop #15 ##f "(é↹)"16 "(,ébc)"8 "z"16 "(o.h)"16 "(i⥘éh)"8. "’"16 |
-  \lcTieStart #16 #1 #'partial "(o" "?" \lcTieStart #17 #2 #'partial "(o?" "b" \lcTieStart #18 #3 #'partial "(o?b" "h" "(o?bh)"8 \lcTieStart #19 #4 #'single "" "a" "a"8 "i"8 "o"16 \lcTieStop #16 ##f \lcTieStop #17 ##f \lcTieStop #18 ##f "(⥘é’)"16 "(?bh)"2 \lcTieStop #19 ##t |
+  "(qb)"8 "u"8 "."8 "z"16 "b"16 "(e.é↹)"8. "(⥘d)"16 "(o.d)"8 "h"16 "↹"16 |
+  "(u⥘éd)"8 "p"8 "y"8 "n"16 "⥎"16 "(qut)"4 "(wo)"8 "h"16 "b"16 |
+  \lcTieStart #14 #1 #'partial "(e" "o" \lcTieStart #15 #2 #'partial "(eo" "⥓" "(eo⥓t)"4. "⥎"16 \lcTieStop #14 ##f \lcTieStop #15 ##f "(é↹)"16 "(❟ébc)"8 "z"16 "(o.h)"16 "(i⥘éh)"8. "❜"16 |
+  \lcTieStart #16 #1 #'partial "(o" "?" \lcTieStart #17 #2 #'partial "(o?" "b" \lcTieStart #18 #3 #'partial "(o?b" "h" "(o?bh)"8 \lcTieStart #19 #4 #'single "" "è" "è"8 "i"8 "o"16 \lcTieStop #16 ##f \lcTieStop #17 ##f \lcTieStop #18 ##f "(⥘é❜)"16 "(?bh)"2 \lcTieStop #19 ##t |
 }
 
 \score {
@@ -985,18 +985,18 @@ mg =  { \simultaneous { \bas \ten } }
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoC = \lyricmode {
   \skip 8 "z"8 |
-  \lcTieStart #1 #1 #'partial "(" "o" "(obhz)"4 "a"8 "⥎"8 "z"8 "c"8 "(ah)"4 \lcTieStop #1 ##f "(i⥘’t)"4. "t"8 |
-  "(ohzt)"4 "a"2 "(zr)"4 "(u⥎r)"4. "f"8 |
+  \lcTieStart #1 #1 #'partial "(" "o" "(obhz)"4 "è"8 "⥎"8 "z"8 "c"8 "(ah)"4 \lcTieStop #1 ##f "(i⥘❜t)"4. "t"8 |
+  "(ohzt)"4 "è"2 "(zr)"4 "(y⥎r)"4. "f"8 |
   "(wr)"4 \lcTieStart #2 #1 #'single "" "t" "t"4 \lcTieStart #3 #2 #'single "" "o" "o"8 \lcTieStart #4 #3 #'single "" "n" "n"8 \lcTieStart #5 #4 #'partial "(e" "h" "(eh)"8 \lcTieStop #2 ##f \skip 8 \lcTieStop #3 ##f \lcTieStop #4 ##f \lcTieStart #6 #1 #'partial "(" "é" "(és)"4. \lcTieStop #5 ##f "(zt)"8 |
   "(uc⥎)"4 \lcTieStop #6 ##f "é"8 "⥎"8 "(jt)"8 "g"8 \lcTieStart #7 #1 #'partial "(ibc" "n" "(ibcn)"4 \lcTieStart #8 #2 #'partial "(o" "z" "(oz)"4 \lcTieStart #9 #3 #'single "" "h" "h"8 \lcTieStop #7 ##f "g"8 |
   \lcTieStart #10 #1 #'partial "(⥘" "g" "(⥘g)"16 \lcTieStop #9 ##f "h"16 "d"16 "↹"16 \lcTieStop #8 ##f \lcTieStart #11 #2 #'chord "" "" "(dc)"16*5 \lcTieStop #10 ##f "g"16 "t"16 "⥤"16 "t"4 \lcTieStop #11 ##f "(⥘↹ht)"4. "⥤"8 |
-  "(bt)"4 \lcTieStart #12 #1 #'single "" "i" "i"4 "⥘"4 "(b’ct)"2 \lcTieStop #12 ##f \skip 8 "c"8 |
+  "(bt)"4 \lcTieStart #12 #1 #'single "" "i" "i"4 "⥘"4 "(b❜ct)"2 \lcTieStop #12 ##f \skip 8 "c"8 |
   "(bc)"4 "i"8 "c"8 "(obz)"8 "u"8 "(a⥓h⥎)"8 "c"8 "(idƒt)"4 "(eh⥎s)"8 "i"16 "a"16 |
-  "(ud⥎s)"4 \lcTieStart #13 #1 #'single "" "u" "u"8 "s"8 "t"8 "⥎"8 "(ozt)"4 \lcTieStop #13 ##f "(iuz⥎)"4. "c"8 |
-  \lcTieStart #14 #1 #'partial "(a" "z" "(az)"4 "o"8 \lcTieStart #15 #2 #'single "" "s" "s"8 "z"8 \lcTieStop #14 ##f \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "t" "t"8 "(uc)"8 \lcTieStop #16 ##f "t"8 "(aht)"4 "o"8 "⥎"8 |
-  "(i⥘’t)"4. \lcTieStart #17 #1 #'partial "(" "t" "(tf)"8 \lcTieStart #18 #2 #'partial "(w" "o" "(wor)"4. \lcTieStop #17 ##f "t"8 "(ets)"4 \lcTieStop #18 ##f "(⥘⥎)"8 "s"8 |
-  \lcTieStart #19 #1 #'partial "(" "i" "(i⥘’⥎t)"4. "’"8 "(.hz)"4. "é"8 "(bhc)"4. "’"8 |
-  \lcTieStop #19 ##t "(oh)"4 \lcTieStart #20 #1 #'single "" "a" "a"4 "i"4 "(o?bh)"2 \lcTieStop #20 ##f \skip 4 |
+  "(yd⥎s)"4 \lcTieStart #13 #1 #'single "" "u" "u"8 "s"8 "t"8 "⥎"8 "(qzt)"4 \lcTieStop #13 ##f "(puz⥎)"4. "c"8 |
+  \lcTieStart #14 #1 #'partial "(è" "z" "(èz)"4 "o"8 \lcTieStart #15 #2 #'single "" "s" "s"8 "z"8 \lcTieStop #14 ##f \lcTieStop #15 ##f \lcTieStart #16 #1 #'single "" "t" "t"8 "(uc)"8 \lcTieStop #16 ##f "t"8 "(aht)"4 "o"8 "⥎"8 |
+  "(i⥘❜t)"4. \lcTieStart #17 #1 #'partial "(" "t" "(tf)"8 \lcTieStart #18 #2 #'partial "(w" "o" "(wor)"4. \lcTieStop #17 ##f "t"8 "(ets)"4 \lcTieStop #18 ##f "(⥘⥎)"8 "s"8 |
+  \lcTieStart #19 #1 #'partial "(" "i" "(i⥘❜⥎t)"4. "❜"8 "(.hz)"4. "é"8 "(bhc)"4. "❜"8 |
+  \lcTieStop #19 ##t "(oh)"4 \lcTieStart #20 #1 #'single "" "è" "è"4 "i"4 "(o?bh)"2 \lcTieStop #20 ##f \skip 4 |
 }
 
 \score {
@@ -1165,34 +1165,34 @@ mg =  { \simultaneous { \bas \ten } }
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAutoD = \lyricmode {
-  \lcTieStart #1 #1 #'partial "(ao" "z" \lcTieStart #2 #2 #'partial "(aozt" "r" "(aoztr)"16*5 \lcTieStop #2 ##f "r"16 "n"16 "s"16 "t"2 \lcTieStop #1 ##f "z"4 "g"4 |
+  \lcTieStart #1 #1 #'partial "(èo" "z" \lcTieStart #2 #2 #'partial "(èozt" "r" "(èoztr)"16*5 \lcTieStop #2 ##f "r"16 "n"16 "s"16 "t"2 \lcTieStop #1 ##f "z"4 "g"4 |
   "(i⥘n)"4. "n"8 "(.tn)"2. "r"8 "n"8 |
   "(e.hs)"4. "s"8 "(u⥘ds)"2. "t"4 |
-  \lcTieStart #3 #1 #'partial "(" "o" "(o.dt)"4 "d"4 "z"4 \lcTieStop #3 ##f "e"4 "i"4 "j"4 |
-  "u"4 \lcTieStart #4 #1 #'single "" "⥎" "⥎"4 \lcTieStart #5 #2 #'single "" "c" "c"4 \lcTieStop #4 ##f "⥎"4 \lcTieStart #6 #1 #'partial "(," "t" "(,t)"4 \lcTieStop #5 ##f "c"4 |
+  \lcTieStart #3 #1 #'partial "(" "q" "(q.dt)"4 "d"4 "z"4 \lcTieStop #3 ##f "e"4 "i"4 "j"4 |
+  "u"4 \lcTieStart #4 #1 #'single "" "⥎" "⥎"4 \lcTieStart #5 #2 #'single "" "c" "c"4 \lcTieStop #4 ##f "⥎"4 \lcTieStart #6 #1 #'partial "(❟" "t" "(❟t)"4 \lcTieStop #5 ##f "c"4 |
   \lcTieStart #7 #2 #'partial "(" "o" "(oz)"4 "b"4 "h"4 \lcTieStart #8 #3 #'single "" "z" "z"4 \lcTieStop #6 ##f \lcTieStart #9 #1 #'single "" "s" "s"4 \lcTieStop #7 ##f "o"4 |
   \lcTieStop #8 ##t "(uc)"4 \lcTieStop #9 ##f \lcTieStart #10 #1 #'single "" "t" "t"4 "(ar)"4 \lcTieStop #10 ##f "t"4 "(o⥎)"4 "⥕"4 |
   "(i⥘bctf)"1. |
   "i"4 "⥕"4 \lcTieStart #11 #1 #'partial "(" "b" "(btf⥕)"2. "⥕"4 |
   "(ov)"4 "⥕"4 \lcTieStop #11 ##f "(é↹r)"2. "r"4 |
   "(ud⥕)"4 "o"4 "(⥘↹⥤)"2. "⥤"4 |
-  "(,t)"4 "⥘"4 \lcTieStart #12 #1 #'single "" "b" "b"4 "⥎"8 "z"8 "c"4 "⥎"4 |
+  "(❟t)"4 "⥘"4 \lcTieStart #12 #1 #'single "" "b" "b"4 "⥎"8 "z"8 "c"4 "⥎"4 |
   \lcTieStart #13 #2 #'partial "(" "o" "(oƒ)"4 \lcTieStop #12 ##f \lcTieStart #14 #1 #'single "" "h" "h"4 "s"4 "ƒ"4 "⥎"2 |
-  \lcTieStop #14 ##t "(a⥎s)"4 "n"8 "r"8 \lcTieStop #13 ##f \lcTieStart #15 #1 #'partial "(" "o" "(o⥎t)"2. "ƒ"4 |
+  \lcTieStop #14 ##t "(è⥎s)"4 "n"8 "r"8 \lcTieStop #13 ##f \lcTieStart #15 #1 #'partial "(" "o" "(o⥎t)"2. "ƒ"4 |
   "(e⥎)"4 \lcTieStop #15 ##f "o"4 "(éh⥎s)"2. "s"4 |
-  "(uud⥎s)"2 "(od⥎t)"2 "z"4 "n"4 |
+  "(yud⥎s)"2 "(qd⥎t)"2 "z"4 "n"4 |
   "(whtn)"2 "(ehts)"2. "(h⥎s)"4 |
-  "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
-  "(,bc⥎)"2 \lcTieStart #16 #1 #'partial "(" "o" \lcTieStart #17 #2 #'partial "(ob" "h" \lcTieStart #18 #3 #'partial "(obh" "z" "(obhz)"2 "a"8 \lcTieStop #16 ##f "u"8 "a"8 "i"8 |
+  "(izt)"4 "❜"4 "(jhz⥎)"2. "j"4 |
+  "(❟bc⥎)"2 \lcTieStart #16 #1 #'partial "(" "o" \lcTieStart #17 #2 #'partial "(ob" "h" \lcTieStart #18 #3 #'partial "(obh" "z" "(obhz)"2 "è"8 \lcTieStop #16 ##f "u"8 "a"8 "i"8 |
   "(e⥓)"4 \lcTieStop #18 ##f "z"4 \lcTieStop #17 ##f "(é⥓c)"2. "c"4 |
-  "(i.bc)"8 "h"4. "(⥘éh)"2. "’"4 |
-  "(o?bh)"2 "a"2 "w"4 "n"4 |
+  "(i.bc)"8 "h"4. "(⥘éh)"2. "❜"4 |
+  "(o?bh)"2 "è"2 "w"4 "n"4 |
   "(wohtn)"2 "(ehts)"2. "(h⥎s)"4 |
-  "(izt)"4 "’"4 "(jhz⥎)"2. "j"4 |
-  "(,bc⥎)"2 \lcTieStart #19 #1 #'partial "(" "o" \lcTieStart #20 #2 #'partial "(ob" "h" \lcTieStart #21 #3 #'partial "(obh" "z" "(obhz)"2 "a"8 \lcTieStop #19 ##f "u"8 "a"8 "i"8 |
+  "(izt)"4 "❜"4 "(jhz⥎)"2. "j"4 |
+  "(❟bc⥎)"2 \lcTieStart #19 #1 #'partial "(" "o" \lcTieStart #20 #2 #'partial "(ob" "h" \lcTieStart #21 #3 #'partial "(obh" "z" "(obhz)"2 "è"8 \lcTieStop #19 ##f "u"8 "a"8 "i"8 |
   "(e⥓)"4 \lcTieStop #21 ##f "z"4 \lcTieStop #20 ##f "(é⥓c)"2. "c"4 |
-  "(i.bc)"8 "h"4. "(⥘éh)"2. "’"4 |
-  "(o?bh)"2 "a"1 |
+  "(i.bc)"8 "h"4. "(⥘éh)"2. "❜"4 |
+  "(o?bh)"2 "è"1 |
 }
 
 \score {
