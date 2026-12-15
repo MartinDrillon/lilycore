@@ -150,6 +150,7 @@ def test_charger_regles_parametres_et_symboles(tmp_path: Path) -> None:
     assert regles.groupe_fin == "]"
     assert regles.ordre_groupe == "aigu_grave"
     assert regles.repli == "X{note}Y{sci}"
+    assert regles.silence == "⏚"
     assert regles.symboles[60] == "A"
     assert regles.symboles[50] == "-"  # ré3 et re3
     assert regles.symboles[38] == "."  # ré2
@@ -295,6 +296,18 @@ def test_charger_regles_espace_explicite_conserve(tmp_path: Path) -> None:
     assert regles.symboles[60] == " "
 
 
+def test_charger_regles_silence_personnalise_et_vide(tmp_path: Path) -> None:
+    fichier = tmp_path / "regles.txt"
+    fichier.write_text("silence = S\n", encoding="utf-8")
+    assert gp.charger_regles(fichier).silence == "S"
+
+    fichier.write_text("silence =\n", encoding="utf-8")
+    assert gp.charger_regles(fichier).silence == ""
+
+    fichier.write_text('silence = "⏚"\n', encoding="utf-8")
+    assert gp.charger_regles(fichier).silence == "⏚"
+
+
 def test_charger_regles_ornements(tmp_path: Path) -> None:
     fichier = tmp_path / "regles.txt"
     fichier.write_text(
@@ -357,6 +370,7 @@ def test_regles_fichier_reel_hauteurs_affichables() -> None:
     assert all(symbole for symbole in regles.symboles.values())
     assert regles.doublons_hauteurs == []
     assert regles.repli == "✕"
+    assert regles.silence == "⏚"
     assert {"trill", "prall"} <= set(regles.ornements)
     assert regles.ornements["trill"] == gp.RegleOrnement("trill", 1, (0, 1, 0))
     assert regles.ornements["prall"] == gp.RegleOrnement("prall", 1, (0, 1, 0))
@@ -377,7 +391,7 @@ def test_regles_reelles_nouveaux_symboles() -> None:
     # Convention du projet (regles.txt l.13) : les hauteurs sont désignées par
     # leur nom, sans MIDI codé en dur dans le test.
     regles = gp.charger_regles(REGLES)
-    for nom, attendu in (("ré#3", "❟"), ("sol3", "◦"), ("ré#4", "❜")):
+    for nom, attendu in (("ré#3", "❟"), ("sol3", "."), ("ré#4", "❜")):
         midi = gp.normaliser_hauteur(nom)
         assert midi is not None
         assert regles.symboles[midi] == attendu
@@ -836,7 +850,7 @@ def test_reference_premieres_32_attaques(
     assert extraites == list(MIDIS_32_PREMIERES_ATTAQUES)
 
     evenements, fin = gp.construire_evenements(
-        extraction_reference, regles_reference, ornements=False
+        extraction_reference, regles_reference, ornements=False, rythme=False
     )
     attaques = [e.parole for e in evenements if e.est_attaque]
     attendu = [
@@ -853,7 +867,7 @@ def test_reference_allemande_trilles(
     extraction_reference: gp.Extraction, regles_reference: gp.Regles
 ) -> None:
     evenements, _ = gp.construire_evenements(
-        extraction_reference, regles_reference, ornements=True
+        extraction_reference, regles_reference, ornements=True, rythme=False
     )
     paroles = [e.parole for e in evenements if e.est_attaque]
 
@@ -1034,7 +1048,7 @@ def _generer_et_compiler(
     regles_path: Path | None = None,
     agrements: bool = False,
     inverser_armure: bool = True,
-    liaisons: bool = True,
+    rythme: bool = True,
 ) -> tuple[gp.Extraction, list[gp.Evenement], gp.Compilation, str, str]:
     source = tmp_path / f"{nom}.ly"
     source.write_text(source_texte, encoding="utf-8")
@@ -1047,7 +1061,7 @@ def _generer_et_compiler(
         regles,
         agrements=agrements,
         inverser_armure=inverser_armure,
-        liaisons=liaisons,
+        rythme=rythme,
     )
     bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
     sortie = gp.generer_lilycore(
@@ -1090,9 +1104,10 @@ def test_cas_silences_initiaux_et_medians(tmp_path: Path) -> None:
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
-    assert "\\skip 1" in bloc
-    assert "\\skip 4" in bloc
-    assert evenements[0].texte.startswith("\\skip")
+    # Les silences totaux reçoivent le symbole configurable (⏚ par défaut).
+    assert '"⏚"1' in bloc
+    assert '"⏚"4' in bloc
+    assert evenements[0].texte.startswith('"⏚"')
     assert any(not e.est_attaque for e in evenements)
 
 
@@ -1114,7 +1129,8 @@ def test_cas_tenue_traversant_une_barre(tmp_path: Path) -> None:
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
     assert "|" in bloc
-    assert "\\skip" in bloc
+    assert '"⏚"4' in bloc
+    assert "\\lcBarStart" not in bloc  # liaison sans attaque intermédiaire
     # La note liée ne ré-attaque pas : une seule attaque sur le do.
     attaques = [e for e in evenements if e.est_attaque]
     assert [str(a.debut) for a in attaques] == ["0", "1/4", "1"]
@@ -1183,9 +1199,11 @@ def test_cas_voix_multiples_mesures_et_accords(tmp_path: Path) -> None:
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
     assert "|" in bloc
-    # Unisson c' aux mesures 1, 2 et 3 : dédoublonné dans le groupe (L seul).
+    # Unisson c' dédoublonné ; accords empilés verticalement sans parenthèses.
     assert '"L"4' in bloc
-    assert '"L"2' in bloc or '"(LM)"2' in bloc
+    assert "\\markup \\overlay {" in bloc
+    assert '"(LM)"' not in bloc
+    assert '\\raise #2.4' in bloc
     unissons = gp._unissons(
         gp.extraire_evenements(tmp_path / "voix.ly", use_cache=True)
     )
@@ -1349,12 +1367,13 @@ def test_cas_ornements_trille_compile(tmp_path: Path) -> None:
 
     # Trille isolé c'4\trill : principal ré4 (d), suite do-ré-do (LdL).
     assert (
-        '\\markup \\concat { "d" \\lower #0.4 \\fontsize #-3 "LdL" }'
+        '\\markup \\overlay { \\concat { "d" '
+        '\\lower #0.4 \\fontsize #-3 "LdL" } }'
     ) in bloc
-    # Accord <c'\trill e'> : trille attaché à la note la plus aiguë (e' -> fa4).
+    # Accord <c'\trill e'> : empilement vertical strict, sans parenthèses.
     assert (
-        '\\markup \\concat { "(" "L" "F" '
-        '\\lower #0.4 \\fontsize #-3 "MFM" ")" }'
+        '\\markup \\overlay { "L" \\raise #2.4 '
+        '\\concat { "F" \\lower #0.4 \\fontsize #-3 "MFM" } }'
     ) in bloc
 
     # --no-ornements : plus aucun exposant d'ornement.
@@ -1498,12 +1517,14 @@ def test_cas_ornements_mordent_compile(tmp_path: Path) -> None:
 
     # do4\mordent en Do majeur : do principal, si-do en exposant bas.
     assert (
-        '\\markup \\concat { "L" \\lower #0.4 \\fontsize #-3 "bL" }'
+        '\\markup \\overlay { \\concat { "L" '
+        '\\lower #0.4 \\fontsize #-3 "bL" } }'
     ) in bloc
     # do5-\mordent en Fa majeur : le si4 bécarre accidentel de la mesure, lu
     # via l'inversion d'armure (si4 -> sib4), donne « TR » (sinon repli ?bes').
+    # La note peut être surélevée sur une piste > 0 si une barre la chevauche.
     assert (
-        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
+        '\\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
     ) in bloc
     assert gp.citer_parole("?bes'") not in bloc
 
@@ -1519,10 +1540,10 @@ def test_cas_ornements_mordent_compile(tmp_path: Path) -> None:
     assert not compilation_brute.barcheck
     assert not compilation_brute.glyphe_manquant
     assert (
-        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "tR" }'
+        '\\concat { "R" \\lower #0.4 \\fontsize #-3 "tR" }'
     ) in bloc_brut
     assert (
-        '\\markup \\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
+        '\\concat { "R" \\lower #0.4 \\fontsize #-3 "TR" }'
     ) not in bloc_brut
 
     # --no-ornements : plus aucun exposant de pincé, symboles simples conservés.
@@ -3984,11 +4005,16 @@ def test_integration_clefs_pianostaff_et_change_staff(tmp_path: Path) -> None:
     assert croisee and croisee[0].clef == "sol"
     assert any(n.staff == "bas" and n.clef == "fa" for n in notes)
 
-    # Paroles : chaque clef active utilise son propre symbole (prioritaire).
-    assert gp.citer_parole("(?cS)") in bloc  # do4 en clef de sol
-    assert gp.citer_parole("(?cF)") in bloc  # do4 en clef de fa
-    assert gp.citer_parole("(?cG)") in bloc  # do4 en clef d'ut (générique)
-    assert gp.citer_parole("(S?f')") in bloc  # accord inter-portées
+    # Paroles : chaque clef active utilise son propre symbole (prioritaire),
+    # vérifié dans le rendu classique (rythme désactivé) pour les groupes.
+    evenements_classique, _ = gp.construire_evenements(
+        extraction, gp.charger_regles(regles), rythme=False
+    )
+    bloc_classique = gp.rendre_paroles(evenements_classique, extraction)
+    assert gp.citer_parole("(?cS)") in bloc_classique  # do4 en clef de sol
+    assert gp.citer_parole("(?cF)") in bloc_classique  # do4 en clef de fa
+    assert gp.citer_parole("(?cG)") in bloc_classique  # do4 en clef d'ut
+    assert gp.citer_parole("(S?f')") in bloc_classique  # accord inter-portées
 
 
 # ---------------------------------------------------------------------------
@@ -4434,29 +4460,79 @@ def _note_liee(
     return n
 
 
+def _item_rythme(
+    midi: int,
+    principal: str,
+    moment: Fraction,
+    son_duree: Fraction,
+    *,
+    suite: str | None = None,
+    voice: str = "v1",
+    staff: str = "s1",
+) -> gp.ItemGroupe:
+    """Élément d'attaque synthétique pour la couche ``rythme``."""
+
+    n = _note_liee(
+        moment,
+        son_duree,
+        son_duree,
+        midi,
+        voice=voice,
+        staff=staff,
+        est_liee_depart=False,
+    )
+    return gp.ItemGroupe(midi, principal, suite, (n,))
+
+
+def _calculer_rythme_synthetique(
+    attaques: list[tuple[Fraction, list[gp.ItemGroupe]]],
+    fin: Fraction,
+    *,
+    ordre: str = "grave_aigu",
+    silence: str = "⏚",
+) -> gp.ResultatRythme:
+    notes = [n for _, items in attaques for item in items for n in item.notes]
+    return gp.calculer_rythme(
+        attaques, notes, fin, ordre, silence, gp.citer_parole
+    )
+
+
+def _pistes_par_midi(res: gp.ResultatRythme) -> dict[int, int]:
+    return {element.midi: element.piste for element in res.elements}
+
+
 def test_options_annotations_et_preambule_modulaire() -> None:
     import annotations_paroles as ap
 
-    assert gp.OptionsAnnotations().liaisons is True
-    assert gp.OptionsAnnotations().actives == ("liaisons",)
-    assert gp.OptionsAnnotations(liaisons=False).actives == ()
+    assert gp.OptionsAnnotations().rythme is True
+    assert gp.OptionsAnnotations().actives == ("rythme",)
+    assert gp.OptionsAnnotations(rythme=False).actives == ()
 
     # Aucune couche active -> préambule strictement vide (aucun code résiduel).
     assert ap.construire_preambule_annotations(()) == ""
     assert ap.couches_requises_pour_blocs(['parolesAuto = \\lyricmode { "a"4 "b"4 }']) == ()
     assert ap.couches_requises_pour_blocs(
-        ['parolesAuto = \\lyricmode { \\lcTieStart #1 #1 #\'single "" "a" "a"2 }']
-    ) == ("liaisons",)
+        ['parolesAuto = \\lyricmode { \\lcBarStart #1 #0 "a" "a" "a"2 }']
+    ) == ("rythme",)
+    assert ap.couches_requises_pour_blocs(
+        ['parolesAuto = \\lyricmode { \\lcBarStop #1 ##f }']
+    ) == ("rythme",)
 
-    preambule = ap.construire_preambule_annotations(("liaisons",))
+    preambule = ap.construire_preambule_annotations(("rythme",))
     assert gp.MARQUEUR_ANNOTATIONS_DEBUT in preambule
     assert gp.MARQUEUR_ANNOTATIONS_FIN in preambule
     assert "lc-lyric-annotations-engraver" in preambule
     assert "lc-register-annotation-layer!" in preambule
-    assert "lc-tie-thickness-factor 0.55" in preambule
-    assert "lc-tie-outer-factor 2.0" in preambule
-    assert "lc-tie-junction-gap 0.36" in preambule
-    assert "bracket-flare '(0 . 0)" in preambule
+    assert "lc-rhythm-dy 2.4" in preambule
+    assert "lc-rhythm-bar-mid-y 0.48" in preambule
+    assert "lc-rhythm-thickness-factor 0.8" in preambule
+    assert "lc-rhythm-end-lyric-gap 0.32" in preambule
+    assert "lc-rhythm-end-bar-gap 0.35" in preambule
+    assert "lc-rhythm-min-length 0.12" in preambule
+    assert "lc-rhythm-gray 0.45" in preambule
+    assert "lcBarStart" in preambule and "lcBarStop" in preambule
+    assert "lcTieStart" not in preambule
+    assert "lcTieStop" not in preambule
 
     # Suppression idempotente du préambule (LF et CRLF).
     source = '\\version "2.26.0"\n\nparolesAuto = \\lyricmode { "a"1 }\n'
@@ -4471,151 +4547,277 @@ def test_options_annotations_et_preambule_modulaire() -> None:
         ap.construire_preambule_annotations(("inconnue",))
 
 
-def test_calculer_liaisons_slots_chevauchements_et_debordement() -> None:
-    # 5 liaisons qui se chevauchent :
-    # - A : [0, 1]      -> slot 1 (bas std)
-    # - B : [1/4, 3/4]  -> slot 2 (haut std)
-    # - C : [1/2, 5/4]  -> slot 3 (bas +2/3)
-    # - D : [1/2, 3/2]  -> slot 4 (haut +2/3)
-    # - E : [1/2, 1]    -> 5e simultanée -> ignorée sans erreur
-    # - F : [3/4, 5/4]  -> B est libéré à 3/4 -> récupère slot 2 !
-    # - G : [1, 3/2]    -> A est libéré à 1   -> récupère slot 1 !
-    nA = _note_liee(Fraction(0), Fraction(1, 2), Fraction(1), 60, voice="v1")
-    nB = _note_liee(Fraction(1, 4), Fraction(1, 4), Fraction(1, 2), 62, voice="v2")
-    nC = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(3, 4), 64, voice="v3")
-    nD = _note_liee(Fraction(1, 2), Fraction(1, 2), Fraction(1), 65, voice="v4")
-    nE = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(1, 2), 67, voice="v5")
-    nF = _note_liee(Fraction(3, 4), Fraction(1, 4), Fraction(1, 2), 69, voice="v2")
-    nG = _note_liee(Fraction(1), Fraction(1, 4), Fraction(1, 2), 71, voice="v1")
+def test_formater_attaque_rythme_empilement_et_silences() -> None:
+    import annotations_paroles as ap
 
-    attaques_items = [
-        (Fraction(0), [gp.ItemGroupe(60, "A", None, (nA,))]),
-        (Fraction(1, 4), [gp.ItemGroupe(62, "B", None, (nB,))]),
-        (
-            Fraction(1, 2),
-            [
-                gp.ItemGroupe(64, "C", None, (nC,)),
-                gp.ItemGroupe(65, "D", None, (nD,)),
-                gp.ItemGroupe(67, "E", None, (nE,)),
-            ],
-        ),
-        (Fraction(3, 4), [gp.ItemGroupe(69, "F", None, (nF,))]),
-        (Fraction(1), [gp.ItemGroupe(71, "G", None, (nG,))]),
+    assert ap.formater_y_piste(0) == "0"
+    assert ap.formater_y_piste(1) == "2.4"
+    assert ap.formater_y_piste(Fraction(1, 2)) == "1.2"
+    assert ap.formater_y_piste(2) == "4.8"
+
+    la = gp.ItemGroupe(57, "é", None, ())
+    do = gp.ItemGroupe(60, "L", None, ())
+    orne = gp.ItemGroupe(62, "d", "gng", ())
+
+    # Une seule note sans ornement sur la piste 0 : chaîne simple.
+    assert ap.formater_attaque_rythme([do], [0], gp.citer_parole) == '"L"'
+    # Ornement sur piste 0 : overlay (sans parenthèses de groupe).
+    assert ap.formater_attaque_rythme([orne], [0], gp.citer_parole) == (
+        '\\markup \\overlay { \\concat { "d" '
+        '\\lower #0.4 \\fontsize #-3 "gng" } }'
+    )
+    # Accord empilé verticalement, aligné à gauche, jamais côte à côte.
+    assert ap.formater_attaque_rythme(
+        [la, do, orne], [0, 1, 2], gp.citer_parole
+    ) == (
+        '\\markup \\overlay { "é" \\raise #2.4 "L" '
+        '\\raise #4.8 \\concat { "d" \\lower #0.4 \\fontsize #-3 "gng" } }'
+    )
+    # Note seule décalée sur une piste > 0 (barre tenue sur la piste 0).
+    assert ap.formater_attaque_rythme([do], [1], gp.citer_parole) == (
+        '\\markup \\overlay { \\raise #2.4 "L" }'
+    )
+    # Aucune parenthèse de groupe n'est utilisée.
+    assert "(" not in ap.formater_attaque_rythme([la, do], [0, 1], gp.citer_parole)
+
+    # Silences : symbol simple, centrage demi-piste, plusieurs blocs empilés.
+    assert ap.formater_silence_rythme([Fraction(0)], "⏚", gp.citer_parole) == '"⏚"'
+    assert ap.formater_silence_rythme(
+        [Fraction(1, 2)], "⏚", gp.citer_parole
+    ) == '\\markup \\overlay { \\raise #1.2 "⏚" }'
+    assert ap.formater_silence_rythme(
+        [Fraction(0), Fraction(2)], "⏚", gp.citer_parole
+    ) == '\\markup \\overlay { "⏚" \\raise #4.8 "⏚" }'
+    assert ap.formater_silence_rythme([Fraction(0)], "", gp.citer_parole) == ""
+
+
+def test_calculer_rythme_barres_condition_et_troncature_unisson() -> None:
+    # Relâchée exactement à l'attaque suivante : aucune barre.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(1, 2))]),
+        (Fraction(1, 2), [_item_rythme(62, "d", Fraction(1, 2), Fraction(1, 2))]),
     ]
-    res = gp.calculer_liaisons_tenue(
-        attaques_items, Fraction(2), "(", gp.citer_parole
-    )
-    assert res.ignorees == 1
-    assert [(l.cible_ly, l.slot, l.debut, l.fin) for l in res.liaisons] == [
-        ('"A"', 1, Fraction(0), Fraction(1)),
-        ('"B"', 2, Fraction(1, 4), Fraction(3, 4)),
-        ('"C"', 3, Fraction(1, 2), Fraction(5, 4)),
-        ('"D"', 4, Fraction(1, 2), Fraction(3, 2)),
-        ('"F"', 2, Fraction(3, 4), Fraction(5, 4)),
-        ('"G"', 1, Fraction(1), Fraction(3, 2)),
-    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(1))
+    assert res.barres == []
+    assert all(not e.porte_barre for e in res.elements)
 
-
-def test_calculer_liaisons_accord_entier_partiel_ornement_et_unisson() -> None:
-    # 1. Accord entier tenu (même fin 1/2) -> mode "chord".
-    c1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 60)
-    e1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 64)
-    g1 = _note_liee(Fraction(0), Fraction(1, 4), Fraction(1, 2), 67)
-
-    # 2. Accord partiel tenu avec ornement sur la note précédente -> mode "partial"
-    #    et préfixe markup incluant l'exposant bas.
-    c2 = _note_liee(
-        Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 60, est_liee_depart=False
-    )
-    e2 = _note_liee(Fraction(1, 2), Fraction(1, 4), Fraction(1, 2), 64)
-    g2 = _note_liee(
-        Fraction(1, 2), Fraction(1, 4), Fraction(1, 4), 67, est_liee_depart=False
-    )
-
-    # 3. Accord où toutes les notes sont liées mais sur des durées différentes ->
-    #    deux liaisons partielles (pas "chord").
-    c3 = _note_liee(Fraction(1), Fraction(1, 4), Fraction(1, 2), 60)
-    e3 = _note_liee(Fraction(1), Fraction(1, 4), Fraction(3, 4), 64)
-
-    # 4. Unisson simultané où seule la 2e main est liée -> mode "single".
-    u_court = _note_liee(
+    # Dernière attaque sans attaque suivante : aucune barre, même si tenue.
+    res = _calculer_rythme_synthetique(
+        [(Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(1))])],
         Fraction(2),
-        Fraction(1, 4),
-        Fraction(1, 4),
-        60,
-        voice="v1",
-        est_liee_depart=False,
     )
-    u_lie = _note_liee(
-        Fraction(2), Fraction(1, 4), Fraction(1, 2), 60, voice="v2"
-    )
+    assert res.barres == []
+    assert res.elements[0].porte_barre is False
 
-    attaques_items = [
+    # Enjambe au moins une attaque suivante : une barre jusqu'à fin sonnante.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(3, 4))]),
+        (Fraction(1, 2), [_item_rythme(62, "d", Fraction(1, 2), Fraction(1, 4))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(1))
+    assert len(res.barres) == 1
+    barre = res.barres[0]
+    assert (barre.debut, barre.fin, barre.piste) == (
+        Fraction(0),
+        Fraction(3, 4),
+        0,
+    )
+    element0 = next(e for e in res.elements if e.moment == 0)
+    assert element0.porte_barre is True
+
+    # Ré-attaque d'unisson (même MIDI + même symbole principal) : tronquée au
+    # moment de la ré-attaque, qui reste postérieur à l'attaque suivante.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(1))]),
+        (Fraction(1, 2), [_item_rythme(67, "S", Fraction(1, 2), Fraction(1))]),
+        (Fraction(3, 4), [_item_rythme(60, "L", Fraction(3, 4), Fraction(1, 4))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    element0 = next(
+        e for e in res.elements if e.moment == 0 and e.midi == 60
+    )
+    assert element0.fin == Fraction(3, 4)
+    assert element0.porte_barre is True
+    barre0 = next(b for b in res.barres if b.piste == element0.piste and b.debut == 0)
+    assert barre0.fin == Fraction(3, 4)
+
+    # Même MIDI mais symbole principal distinct (ClefFa/ClefSol sur deux
+    # touches physiques) : pas de troncature.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "à", Fraction(0), Fraction(1))]),
+        (Fraction(1, 2), [_item_rythme(67, "S", Fraction(1, 2), Fraction(1, 2))]),
+        (Fraction(3, 4), [_item_rythme(60, "⥓", Fraction(3, 4), Fraction(1, 4))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    element0 = next(
+        e for e in res.elements if e.moment == 0 and e.midi == 60
+    )
+    assert element0.fin == Fraction(1)
+    assert element0.porte_barre is True
+    barre0 = next(b for b in res.barres if b.piste == element0.piste and b.debut == 0)
+    assert barre0.fin == Fraction(1)
+
+
+def test_calculer_rythme_pistes_dag_ordre_et_composantes() -> None:
+    items = [
+        _item_rythme(60, "L", Fraction(0), Fraction(1, 4)),
+        _item_rythme(64, "M", Fraction(0), Fraction(1, 4)),
+        _item_rythme(67, "S", Fraction(0), Fraction(1, 4)),
+    ]
+    res = _calculer_rythme_synthetique([(Fraction(0), items)], Fraction(1, 4))
+    assert _pistes_par_midi(res) == {60: 0, 64: 1, 67: 2}
+    assert res.pistes_max == 3
+
+    res = _calculer_rythme_synthetique(
+        [(Fraction(0), items)], Fraction(1, 4), ordre="aigu_grave"
+    )
+    assert _pistes_par_midi(res) == {67: 0, 64: 1, 60: 2}
+
+    # Chevauchement d'une barre tenue et d'une attaque intermédiaire : la note
+    # attaquée pendant la tenue occupe une piste au-dessus.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(1))]),
+        (Fraction(1, 2), [_item_rythme(64, "M", Fraction(1, 2), Fraction(1, 2))]),
+        (Fraction(1), [_item_rythme(67, "S", Fraction(1), Fraction(1, 2))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(3, 2))
+    pistes = {(e.moment, e.midi): e.piste for e in res.elements}
+    assert pistes[(Fraction(0), 60)] == 0
+    assert pistes[(Fraction(1, 2), 64)] == 1
+    # À t = 1, la barre précédente est terminée (t >= max_fin) : nouvelle
+    # composante, la piste repart immédiatement à 0.
+    assert pistes[(Fraction(1), 67)] == 0
+
+    # Plus long chemin dans un DAG de trois éléments qui se chevauchent.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "L", Fraction(0), Fraction(2))]),
+        (Fraction(1, 2), [_item_rythme(64, "M", Fraction(1, 2), Fraction(2))]),
+        (Fraction(1), [_item_rythme(67, "S", Fraction(1), Fraction(2))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(3))
+    pistes = {(e.moment, e.midi): e.piste for e in res.elements}
+    assert pistes[(Fraction(0), 60)] == 0
+    assert pistes[(Fraction(1, 2), 64)] == 1
+    assert pistes[(Fraction(1), 67)] == 2
+
+    # Même MIDI avec symboles différents par clef : départage déterministe,
+    # DAG acyclique et pistes distinctes.
+    attaques = [
+        (Fraction(0), [_item_rythme(60, "à", Fraction(0), Fraction(2))]),
+        (Fraction(1, 2), [_item_rythme(60, "⥓", Fraction(1, 2), Fraction(1))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    assert sorted(e.piste for e in res.elements) == [0, 1]
+
+
+def test_calculer_rythme_silences_totaux_et_centrage() -> None:
+    # Aucune note : un unique silence total au tout début.
+    res = _calculer_rythme_synthetique([], Fraction(1))
+    assert [(s.moment, s.y_piste) for s in res.silences] == [
+        (Fraction(0), Fraction(0))
+    ]
+
+    # Silence total initial et final autour d'une note.
+    attaques = [
+        (Fraction(1, 2), [_item_rythme(60, "L", Fraction(1, 2), Fraction(1, 2))])
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(3, 2))
+    assert [(s.moment, s.y_piste) for s in res.silences] == [
+        (Fraction(0), Fraction(0)),
+        (Fraction(1), Fraction(0)),
+    ]
+
+    # Centrage sur les pistes des barres qui se terminent au début du silence.
+    attaques = [
         (
             Fraction(0),
             [
-                gp.ItemGroupe(60, "u", None, (c1,)),
-                gp.ItemGroupe(64, "⥙", None, (e1,)),
-                gp.ItemGroupe(67, "r", None, (g1,)),
+                _item_rythme(60, "A", Fraction(0), Fraction(1)),
+                _item_rythme(67, "C", Fraction(0), Fraction(1)),
             ],
         ),
-        (
-            Fraction(1, 2),
-            [
-                gp.ItemGroupe(60, "é", "gng", (c2,)),
-                gp.ItemGroupe(64, "r", None, (e2,)),
-                gp.ItemGroupe(67, "z", None, (g2,)),
-            ],
-        ),
-        (
-            Fraction(1),
-            [
-                gp.ItemGroupe(60, "a", None, (c3,)),
-                gp.ItemGroupe(64, "b", None, (e3,)),
-            ],
-        ),
-        (
-            Fraction(2),
-            [gp.ItemGroupe(60, "s", None, (u_court, u_lie))],
-        ),
+        (Fraction(1, 2), [_item_rythme(62, "B", Fraction(1, 2), Fraction(1, 2))]),
     ]
-    res = gp.calculer_liaisons_tenue(
-        attaques_items, Fraction(3), "(", gp.citer_parole
-    )
-    assert res.ignorees == 0
-    assert len(res.liaisons) == 5
-
-    # 1. Accord entier tenu
-    assert res.liaisons[0].mode == "chord"
-    assert res.liaisons[0].slot == 1
-    assert res.liaisons[0].prefixe_ly == '""'
-    assert res.liaisons[0].cible_ly == '""'
-
-    # 2. Accord partiel après un élément orné
-    assert res.liaisons[1].mode == "partial"
-    assert res.liaisons[1].slot == 1
-    assert res.liaisons[1].prefixe_ly == (
-        '\\markup \\concat { "(" "é" \\lower #0.4 \\fontsize #-3 "gng" }'
-    )
-    assert res.liaisons[1].cible_ly == '"r"'
-
-    # 3. Accord à durées de tenue différentes -> deux crochets partiels (bas puis haut)
-    assert res.liaisons[2].mode == "partial"
-    assert res.liaisons[2].slot == 1
-    assert res.liaisons[2].prefixe_ly == '"("'
-    assert res.liaisons[2].cible_ly == '"a"'
-    assert res.liaisons[3].mode == "partial"
-    assert res.liaisons[3].slot == 2
-    assert res.liaisons[3].prefixe_ly == '"(a"'
-    assert res.liaisons[3].cible_ly == '"b"'
-
-    # 4. Unisson simultané -> mode single
-    assert res.liaisons[4].mode == "single"
-    assert res.liaisons[4].cible_ly == '"s"'
+    res = _calculer_rythme_synthetique(attaques, Fraction(3, 2))
+    # Pistes : 60 -> 0, 62 -> 1, 67 -> 2 ; les barres 60 et 67 finissent à 1.
+    assert res.pistes_max == 3
+    assert [(s.moment, s.y_piste) for s in res.silences] == [
+        (Fraction(1), Fraction(1))
+    ]
 
 
-def test_cli_option_liaisons_defaut_et_no_liaisons(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_calculer_rythme_silences_partiels_blocs_contigus() -> None:
+    # Pistes 0 et 2 se terminent à t=1 pendant que la piste 1 continue :
+    # deux blocs contigus distincts [0] et [2] => deux ⏚.
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "A", Fraction(0), Fraction(1)),
+                _item_rythme(64, "B", Fraction(0), Fraction(2)),
+                _item_rythme(67, "C", Fraction(0), Fraction(1)),
+            ],
+        ),
+        (Fraction(1, 2), [_item_rythme(72, "D", Fraction(1, 2), Fraction(1, 2))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    silences = [(s.moment, s.y_piste) for s in res.silences]
+    assert silences == [(Fraction(1), Fraction(0)), (Fraction(1), Fraction(2))]
+    assert Fraction(1) in res.frontieres
+
+    # Pistes 0 et 1 contiguës se terminent pendant que la piste 2 continue :
+    # un seul bloc [0, 1] => un unique ⏚ centré à y = 1/2.
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "A", Fraction(0), Fraction(1)),
+                _item_rythme(64, "B", Fraction(0), Fraction(1)),
+                _item_rythme(67, "C", Fraction(0), Fraction(2)),
+            ],
+        ),
+        (Fraction(1, 2), [_item_rythme(72, "D", Fraction(1, 2), Fraction(1, 2))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    assert [(s.moment, s.y_piste) for s in res.silences] == [
+        (Fraction(1), Fraction(1, 2))
+    ]
+
+    # Aucun symbole sur une colonne portant une attaque.
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "A", Fraction(0), Fraction(1)),
+                _item_rythme(67, "C", Fraction(0), Fraction(2)),
+            ],
+        ),
+        (Fraction(1), [_item_rythme(72, "D", Fraction(1), Fraction(1))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    assert res.silences == []
+
+
+def test_calculer_rythme_silence_vide_aucun_symbole() -> None:
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "A", Fraction(0), Fraction(1)),
+                _item_rythme(64, "B", Fraction(0), Fraction(2)),
+            ],
+        ),
+        (Fraction(1, 2), [_item_rythme(72, "D", Fraction(1, 2), Fraction(1, 2))]),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2), silence="")
+    assert res.silences == []
+    assert Fraction(1) in res.frontieres  # la barre s'arrête encore au bon instant
+
+
+def test_cli_option_rythme_defaut_et_no_rythme(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     partition = tmp_path / "demo.ly"
     partition.write_text('\\version "2.26.0"\n', encoding="utf-8")
@@ -4627,32 +4829,29 @@ def test_cli_option_liaisons_defaut_et_no_liaisons(
 
     monkeypatch.setattr(gp, "executer", faux_executer)
     assert gp.main([str(partition)]) == 0
-    assert appels[-1]["liaisons"] is True
+    assert appels[-1]["rythme"] is True
 
-    assert gp.main([str(partition), "--no-liaisons"]) == 0
-    assert appels[-1]["liaisons"] is False
+    assert gp.main([str(partition), "--no-rythme"]) == 0
+    assert appels[-1]["rythme"] is False
 
-    assert gp.main([str(partition), "--liaisons"]) == 0
-    assert appels[-1]["liaisons"] is True
+    assert gp.main([str(partition), "--rythme"]) == 0
+    assert appels[-1]["rythme"] is True
+
+    with pytest.raises(SystemExit):
+        gp.main([str(partition), "--liaisons"])
+    assert "--liaisons" in capsys.readouterr().err
 
 
 @besoin_lilypond
-def test_liaisons_desactivees_fichier_strictement_propre_et_nettoyage(
+def test_rythme_desactive_propre_nettoyage_et_idempotence(
     tmp_path: Path,
 ) -> None:
     source = r'''\version "2.26.0"
 \score {
-  \new PianoStaff <<
-    \new Staff {
-      \time 4/4
-      c'2 c'2 ~ |
-      c'2 d'2 |
-    }
-    \new Staff {
-      \clef bass
-      c4 d4 e4 f4 |
-      g4 a4 b4 c'4 |
-    }
+  \new Staff <<
+    \time 4/4
+    \new Voice = "a" { c'1 | r1 | }
+    \new Voice = "b" { e'4 e'4 r2 | r1 | }
   >>
   \layout { }
 }
@@ -4661,30 +4860,29 @@ def test_liaisons_desactivees_fichier_strictement_propre_et_nettoyage(
     fichier_src = tmp_path / "propre.ly"
     fichier_src.write_text(source, encoding="utf-8")
 
-    # 1. Option désactivée : strictement aucun marqueur ni macro/engraver Scheme.
     sortie_off = tmp_path / "propre-off-lilycore.ly"
     res_off = gp.traiter_fichier(
         fichier_src,
         regles_path=regles,
         sortie_path=sortie_off,
         compiler=True,
-        liaisons=False,
+        rythme=False,
     )
     assert res_off.code == 0, res_off.erreur or res_off.rapport
     assert res_off.compilation is not None and res_off.compilation.ok
     assert not res_off.compilation.barcheck
     texte_off = sortie_off.read_text(encoding="utf-8")
     for interdit in (
-        "\\lcTieStart",
-        "\\lcTieStop",
+        "\\lcBarStart",
+        "\\lcBarStop",
+        "⏚",
         gp.MARQUEUR_ANNOTATIONS_DEBUT,
         gp.MARQUEUR_ANNOTATIONS_FIN,
         "lc-lyric-annotations-engraver",
     ):
         assert interdit not in texte_off
-    assert "Liaisons de tenue : désactivées" in res_off.rapport
+    assert "Indications rythmiques : désactivées" in res_off.rapport
 
-    # 2. Option activée par défaut : présence des crochets + préambule Scheme.
     sortie_on = tmp_path / "propre-on-lilycore.ly"
     res_on = gp.traiter_fichier(
         fichier_src,
@@ -4696,39 +4894,40 @@ def test_liaisons_desactivees_fichier_strictement_propre_et_nettoyage(
     assert res_on.compilation is not None and res_on.compilation.ok
     assert not res_on.compilation.barcheck
     texte_on = sortie_on.read_text(encoding="utf-8")
-    assert "\\lcTieStart #1 #1 #'partial" in texte_on
-    assert "\\lcTieStop #1 ##f" in texte_on
+    assert "\\lcBarStart #1 #0" in texte_on
+    assert "\\lcBarStop #1 ##f" in texte_on
     assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte_on
-    assert "Liaisons de tenue : activées (1 liaison(s))" in res_on.rapport
+    assert "Indications rythmiques : activées (" in res_on.rapport
+    assert "silence(s))" in res_on.rapport
 
-    # 3. Retour ON -> OFF sur le fichier déjà généré : nettoyage complet,
-    #    identique octet par octet à une génération directe avec liaisons=False.
+    # Retour ON -> OFF sur le fichier déjà généré : nettoyage complet,
+    # identique octet par octet à une génération directe avec rythme=False.
     sortie_nettoyee = tmp_path / "propre-nettoyee-lilycore.ly"
     res_net = gp.traiter_fichier(
         sortie_on,
         regles_path=regles,
         sortie_path=sortie_nettoyee,
         compiler=True,
-        liaisons=False,
+        rythme=False,
     )
     assert res_net.code == 0, res_net.erreur or res_net.rapport
     assert sortie_nettoyee.read_text(encoding="utf-8") == texte_off
 
-    # 4. Idempotence stricte ON -> ON octet par octet.
+    # Idempotence stricte ON -> ON octet par octet.
     sortie_on_2 = tmp_path / "propre-on-2-lilycore.ly"
     res_on_2 = gp.traiter_fichier(
         sortie_on,
         regles_path=regles,
         sortie_path=sortie_on_2,
         compiler=True,
-        liaisons=True,
+        rythme=True,
     )
     assert res_on_2.code == 0, res_on_2.erreur or res_on_2.rapport
     assert sortie_on_2.read_text(encoding="utf-8") == texte_on
 
 
 @besoin_lilypond
-def test_liaisons_polyphonie_4_etages_break_et_attaques_intermediaires(
+def test_rythme_compile_polyphonie_et_attaques_intermediaires(
     tmp_path: Path,
 ) -> None:
     source = r'''\version "2.26.0"
@@ -4750,74 +4949,58 @@ def test_liaisons_polyphonie_4_etages_break_et_attaques_intermediaires(
 }
 '''
     _, evenements, compilation, bloc, texte = _generer_et_compiler(
-        tmp_path, "poly4", source, liaisons=True
+        tmp_path, "poly4", source, rythme=True
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
-    # Toutes les 8 attaques (noires sur 2 mesures) restent visibles.
+    assert "erreur de programmation" not in compilation.sortie.lower()
+    assert "programming error" not in compilation.sortie.lower()
     attaques = [e for e in evenements if e.est_attaque]
     assert len(attaques) == 8
-    # Les 4 emplacements (1 bas, 2 haut, 3 bas +2/3, 4 haut +2/3) sont alloués.
-    slots = sorted({l.slot for e in evenements for l in e.liaisons_debut})
-    assert slots == [1, 2, 3, 4]
-    assert "\\lcTieStart #1 #1" in bloc
-    assert "\\lcTieStart #2 #2" in bloc
-    assert "\\lcTieStart #3 #3" in bloc
-    assert "\\lcTieStart #4 #4" in bloc
-    assert "lc-tie-thickness-factor 0.55" in texte
+    assert "\\lcBarStart" in bloc
+    assert "\\lcBarStop" in bloc
+    assert "\\raise #2.4" in bloc
+    assert "lc-rhythm-dy 2.4" in texte
+    assert max(e.pistes_max for e in evenements) >= 2
 
 
 @besoin_lilypond
-def test_liaisons_accord_entier_partiel_grace_et_silence(tmp_path: Path) -> None:
+def test_rythme_arret_sur_barre_avant_grace_compile(tmp_path: Path) -> None:
     source = r'''\version "2.26.0"
 \score {
   \new PianoStaff <<
-    \new Staff {
+    \new Staff <<
       \time 4/4
-      <c' e' g'>2 ~ <c' e' g'>2 |
-      \grace { d'8 } <c' e' g'>4 ~ e'4 r4 f'4 |
-      <c' e'>4 ~ <c' e'>4 ~ <c' e'>2 |
-    }
+      \new Voice = "a" { \voiceOne c''1 | }
+      \new Voice = "b" { \voiceTwo e'4 e'4 e'4 e'4 | }
+    >>
     \new Staff {
       \clef bass
+      \time 4/4
       r1 |
-      \grace { s8 } r1 |
-      r1 |
+      \grace { d8 } c4 r4 r2 |
     }
   >>
   \layout { }
 }
 '''
-    _, evenements, compilation, bloc, texte = _generer_et_compiler(
-        tmp_path, "accords", source, liaisons=True
+    _, evenements, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "grace_barre", source, rythme=True
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
-    liaisons = [l for e in evenements for l in e.liaisons_debut]
-    assert len(liaisons) == 3
-    # Mesure 1 : accord entier tenu (<c' e' g'>2 ~ <c' e' g'>2) -> mode 'chord.
-    assert liaisons[0].mode == "chord"
-    assert liaisons[0].slot == 1
-    # Fermeture sur barre suivie d'une grâce : injectée au début de \grace.
-    assert "\\grace { \\lcTieStop #1 ##t \\skip 8 }" in bloc
-    # Mesure 2 : accord partiel (seul e' est tenu) -> mode 'partial, fin sur \skip 4.
-    assert liaisons[1].mode == "partial"
-    assert liaisons[1].prefixe_ly != '""'
-    assert "\\lcTieStop #2 ##f \\skip 4" in bloc
-    # Mesure 3 : accord entier tenu en chaîne jusqu'à la fin de la partition.
-    assert liaisons[2].mode == "chord"
-    assert "\\lcTieStop #3 ##t |" in bloc
-    assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte
     assert "erreur de programmation" not in compilation.sortie.lower()
     assert "programming error" not in compilation.sortie.lower()
+    assert "\\grace { \\lcBarStop #" in bloc
+    assert "\\lcBarStop #1 ##t" in bloc
+    assert any(
+        "\\lcBarStop #1 ##t" in " ".join(e.annotations.avant_grace)
+        for e in evenements
+    )
 
 
 @besoin_lilypond
-def test_liaisons_mesure_finale_incomplete_sans_erreur_programmation(
-    tmp_path: Path,
-) -> None:
-    # Mesure finale incomplète (anacrouse finale sans "|" final, comme allemande.ly)
-    # avec liaison se terminant exactement à fin_effective.
+def test_rythme_mesure_finale_incomplete_compile(tmp_path: Path) -> None:
     source = r'''\version "2.26.0"
 \score {
   \new PianoStaff <<
@@ -4834,95 +5017,186 @@ def test_liaisons_mesure_finale_incomplete_sans_erreur_programmation(
 }
 '''
     _, _, compilation, bloc, _ = _generer_et_compiler(
-        tmp_path, "anacrouse_fin", source, liaisons=True
+        tmp_path, "anacrouse_fin", source, rythme=True
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
     assert "erreur de programmation" not in compilation.sortie.lower()
     assert "programming error" not in compilation.sortie.lower()
-    assert "\\lcTieStop #1 ##t" in bloc
+    assert "\\lcBarStart #1" in bloc
+    assert "\\lcBarStop #1" in bloc
 
 
 @besoin_lilypond
-def test_liaisons_debordement_plus_de_4_compile_sans_erreur(tmp_path: Path) -> None:
-    source = r'''\version "2.26.0"
-\score {
-  \new Staff <<
-    \time 4/4
-    \new Voice = "v1" { c''2 ~ c''2 | }
-    \new Voice = "v2" { a'2 ~ a'2 | }
-    \new Voice = "v3" { f'2 ~ f'2 | }
-    \new Voice = "v4" { d'2 ~ d'2 | }
-    \new Voice = "v5" { c'2 ~ c'4 r4 | }
-    \new Voice = "v6" { e'2 ~ e'4 r4 | }
-  >>
-  \layout { }
-}
-'''
-    regles = _ecrire_regles_synthetiques(tmp_path)
-    fichier_src = tmp_path / "debordement.ly"
-    fichier_src.write_text(source, encoding="utf-8")
-    sortie = tmp_path / "debordement-lilycore.ly"
-    res = gp.traiter_fichier(
-        fichier_src,
-        regles_path=regles,
-        sortie_path=sortie,
-        compiler=True,
-        liaisons=True,
-    )
-    assert res.code == 0, res.erreur or res.rapport
-    assert res.compilation is not None and res.compilation.ok
-    assert not res.compilation.barcheck
-    # 6 notes liées simultanées (durées différentes -> 6 liaisons partielles) :
-    # 4 allouées sur slots 1..4, 2 ignorées sans erreur.
-    assert "4 liaison(s), 2 ignorée(s) > 4" in res.rapport
-    texte = sortie.read_text(encoding="utf-8")
-    assert texte.count("\\lcTieStart") == 4
-
-
-@besoin_lilypond
-def test_liaisons_multi_score_preambule_unique_et_idempotence(
+def test_rythme_multi_score_preambule_unique_et_idempotence(
     tmp_path: Path,
 ) -> None:
     source = r'''\version "2.26.0"
 \score {
-  \new Staff { \time 4/4 c'2 ~ c'2 | d'1 | }
+  \new Staff <<
+    \time 4/4
+    \new Voice = "a" { c'1 | r1 | }
+    \new Voice = "b" { e'4 e'4 r2 | r1 | }
+  >>
   \layout { }
 }
 \score {
-  \new Staff { \time 4/4 <c' e'>2 ~ <c' e'>2 | f'1 | }
+  \new Staff {
+    \time 4/4
+    r1 |
+    c'4 c'4 c'4 r4 |
+  }
   \layout { }
 }
 '''
     regles = _ecrire_regles_synthetiques(tmp_path)
-    fichier_src = tmp_path / "multi_ties.ly"
+    fichier_src = tmp_path / "multi_rythme.ly"
     fichier_src.write_text(source, encoding="utf-8")
-    sortie1 = tmp_path / "multi_ties-lilycore.ly"
+    sortie1 = tmp_path / "multi_rythme-lilycore.ly"
     res1 = gp.traiter_fichier(
         fichier_src,
         regles_path=regles,
         sortie_path=sortie1,
         compiler=True,
-        liaisons=True,
+        rythme=True,
     )
     assert res1.code == 0, res1.erreur or res1.rapport
     assert res1.compilation is not None and res1.compilation.ok
     assert not res1.compilation.barcheck
     texte1 = sortie1.read_text(encoding="utf-8")
-    # Préambule injecté UNE seule fois au top-level, avant parolesAutoA.
     assert texte1.count(gp.MARQUEUR_ANNOTATIONS_DEBUT) == 1
     assert texte1.count(gp.MARQUEUR_ANNOTATIONS_FIN) == 1
     assert texte1.index(gp.MARQUEUR_ANNOTATIONS_DEBUT) < texte1.index("parolesAutoA")
+    assert "Indications rythmiques : activées (" in res1.rapport
 
-    # Idempotence multi-score octet par octet.
-    sortie2 = tmp_path / "multi_ties-2-lilycore.ly"
+    sortie2 = tmp_path / "multi_rythme-2-lilycore.ly"
     res2 = gp.traiter_fichier(
         sortie1,
         regles_path=regles,
         sortie_path=sortie2,
         compiler=True,
-        liaisons=True,
+        rythme=True,
     )
     assert res2.code == 0, res2.erreur or res2.rapport
     assert sortie2.read_text(encoding="utf-8") == texte1
+
+
+@besoin_lilypond
+def test_rythme_reste_unique_dans_silence_multi_mesures(
+    tmp_path: Path,
+) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new Staff {
+    \time 4/4
+    r1 |
+    r1 |
+    c'1 |
+  }
+  \layout { }
+}
+'''
+    _, evenements, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "silence_multi", source, rythme=True
+    )
+    assert compilation.ok, compilation.sortie
+    assert not compilation.barcheck
+    # Un seul ⏚ pour le silence total initial, puis \skip sur la mesure
+    # interne (barre de mesure) au sein du silence.
+    assert bloc.count("⏚") == 1
+    assert '"⏚"1' in bloc
+    assert "\\skip 1" in bloc
+    assert sum(1 for e in evenements if e.silences) == 1
+    assert sum(len(e.silences) for e in evenements) == 1
+
+
+@besoin_lilypond
+def test_rythme_silence_personnalise_et_vide_compile(tmp_path: Path) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new Staff {
+    \time 4/4
+    r1 |
+    c'1 |
+  }
+  \layout { }
+}
+'''
+    regles_custom = tmp_path / "regles_silence.txt"
+    regles_custom.write_text(
+        "\n".join(
+            [
+                "ordre_groupe = grave_aigu",
+                "repli = ?{note}",
+                "silence = S",
+                "do4 = L",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _, _, compilation, bloc, _ = _generer_et_compiler(
+        tmp_path, "silence_custom", source, regles_path=regles_custom, rythme=True
+    )
+    assert compilation.ok, compilation.sortie
+    assert '"S"1' in bloc
+    assert "⏚" not in bloc
+
+    regles_vides = tmp_path / "regles_silence_vide.txt"
+    regles_vides.write_text(
+        "\n".join(
+            [
+                "ordre_groupe = grave_aigu",
+                "repli = ?{note}",
+                "silence =",
+                "do4 = L",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _, _, compilation_vide, bloc_vide, _ = _generer_et_compiler(
+        tmp_path, "silence_vide", source, regles_path=regles_vides, rythme=True
+    )
+    assert compilation_vide.ok, compilation_vide.sortie
+    assert "⏚" not in bloc_vide
+    assert '"S"' not in bloc_vide
+    assert "\\skip 1" in bloc_vide
+
+
+@besoin_lilypond
+@pytest.mark.parametrize(
+    ("exemple", "nom"),
+    [
+        (ALLEMANDE, "allemande"),
+        (RACINE_LILY / "docs" / "exemple" / "prelude2.ly", "prelude2"),
+        (PRELUDE8, "prelude8"),
+        (SAD_PAVEN, "sad_paven"),
+        (FROBERGER, "froberger"),
+    ],
+)
+def test_rythme_exemples_reels_compilent(
+    tmp_path: Path, exemple: Path, nom: str
+) -> None:
+    sortie = tmp_path / f"{nom}-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        exemple,
+        regles_path=REGLES,
+        sortie_path=sortie,
+        compiler=True,
+        use_cache=True,
+        rythme=True,
+    )
+    assert resultat.code == 0, resultat.erreur or resultat.rapport
+    assert resultat.compilation is not None
+    assert resultat.compilation.ok, resultat.compilation.sortie
+    assert not resultat.compilation.barcheck
+    assert not resultat.compilation.glyphe_manquant
+    assert "programming error" not in resultat.compilation.sortie.lower()
+    assert "erreur de programmation" not in resultat.compilation.sortie.lower()
+    assert resultat.pdf is not None and resultat.pdf.exists()
+    texte = sortie.read_text(encoding="utf-8")
+    assert "parolesAuto" in texte
+    assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte
+    assert "lcBarStart" in texte
 

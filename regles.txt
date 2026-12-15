@@ -34,6 +34,7 @@ groupe_debut = (
 groupe_fin   = )
 ordre_groupe = grave_aigu
 repli        = ✕
+silence      = ⏚
 
 # ---------------------------------------------------------------------------
 # Ornements baroques (extensible : une ligne par ornement LilyPond) :

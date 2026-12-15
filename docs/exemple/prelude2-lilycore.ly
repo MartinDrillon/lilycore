@@ -36,92 +36,69 @@ global = {
     (set! lc-annotation-layer-factories
           (append lc-annotation-layer-factories (list factory))))
 
-  ;; --- Couche d'annotations : liaisons de tenue (Tie) ---
-  ;; Finesse : 0.55 * line-thickness (nettement plus fin que le texte).
-  (define lc-tie-thickness-factor 0.55)
-  ;; Hauteur standard h des pattes verticales (slots 1 et 2).
-  (define lc-tie-leg-height 0.72)
-  ;; Facteur d'allongement des niveaux exterieurs (slots 3 bas et 4 haut) :
-  ;; ecarte nettement les niveaux exterieurs des niveaux interieurs (ecart = h).
-  (define lc-tie-outer-factor 2.0)
-  ;; Petits retours verticaux de la barre d'accord entier tenu.
-  (define lc-chord-tick-height 0.26)
-  ;; Ecart vertical entre le texte des paroles et la pointe des pattes.
-  (define lc-tie-text-gap 0.20)
-  ;; Retrait horizontal avant une barre de mesure ou de reprise de fin.
-  (define lc-tie-bar-gap 0.38)
-  ;; Separation horizontale minimale entre fin et debut d'un meme cote sur le
-  ;; meme symbole (evite tout chevauchement ou fusion visuelle de pattes).
-  (define lc-tie-junction-gap 0.36)
-  ;; Limites Y de reference autour de la ligne de base des paroles.
-  (define lc-base-y-down -0.52)
-  (define lc-base-y-up 1.72)
+  ;; --- Couche d'annotations : indications rythmiques (mini piano-roll) ---
+  ;; Pas vertical entre pistes (staff-spaces), partage Python/Scheme.
+  (define lc-rhythm-dy 2.4)
+  ;; Demi-hauteur du texte des paroles : centre vertical des barres.
+  (define lc-rhythm-bar-mid-y 0.48)
+  ;; Finesse de la barre : 0.8 * line-thickness.
+  (define lc-rhythm-thickness-factor 0.8)
+  ;; Gris moyen des barres et du rappel apres saut de ligne.
+  (define lc-rhythm-gray 0.45)
+  ;; Ecarts horizontaux (staff-spaces).
+  (define lc-rhythm-start-gap 0.28)
+  (define lc-rhythm-break-gap 0.35)
+  (define lc-rhythm-after-rem-gap 0.22)
+  (define lc-rhythm-end-lyric-gap 0.32)
+  (define lc-rhythm-end-bar-gap 0.35)
+  (define lc-rhythm-min-length 0.12)
 
-  ;; Mesure la largeur reelle (en staff-space) d'un markup interprete avec la
-  ;; police et la taille effectives du grob LyricText.
-  (define (lc-markup-width lyric-grob mkup)
+  ;; Interprete un markup avec la police et la taille effectives d'un grob.
+  (define (lc-markup-stencil lyric-grob mkup)
     (if (or (not mkup) (and (string? mkup) (string-null? mkup)))
-        0.0
-        (let* ((stil (grob-interpret-markup lyric-grob mkup))
-               (ext (if (ly:stencil? stil) (ly:stencil-extent stil X) '(0 . 0))))
-          (if (interval-empty? ext)
-              0.0
-              (max 0.0 (interval-length ext))))))
+        #f
+        (let ((stil (grob-interpret-markup lyric-grob mkup)))
+          (if (ly:stencil? stil) stil #f))))
 
-  ;; Calcule la position X de depart (dans common-x) :
-  ;; - mode 'chord  : centre de la boite du LyricText + intervalle complet.
-  ;; - mode 'single / 'partial : centre exact du symbole cible mesure via
-  ;;                  grob-interpret-markup sur prefixe et prefixe+cible.
-  (define (lc-measure-start lyric-grob common-x mode prefix-mkup target-mkup)
-    (let* ((ext (ly:grob-extent lyric-grob common-x X))
-           (x0 (if (interval-empty? ext)
-                   (ly:grob-relative-coordinate lyric-grob common-x X)
-                   (car ext)))
-           (x1 (if (interval-empty? ext) x0 (cdr ext)))
-           (xc (* 0.5 (+ x0 x1))))
-      (cond
-       ((eq? mode 'chord)
-        (values xc (cons x0 x1)))
-       ((and (or (eq? mode 'partial) (eq? mode 'single))
-             target-mkup
-             (not (and (string? target-mkup) (string-null? target-mkup))))
-        (let* ((w-before (lc-markup-width lyric-grob prefix-mkup))
-               (w-incl (if (and (string? prefix-mkup) (string-null? prefix-mkup))
-                           (lc-markup-width lyric-grob target-mkup)
-                           (lc-markup-width
-                            lyric-grob
-                            (make-concat-markup (list prefix-mkup target-mkup)))))
-               (raw-x (+ x0 (* 0.5 (+ w-before w-incl))))
-               (clamped (max x0 (min x1 raw-x))))
-          (values clamped #f)))
-       (else
-        (values xc #f)))))
+  ;; Mesure la largeur reelle (en staff-space) d'un markup.
+  (define (lc-markup-width lyric-grob mkup)
+    (let ((stil (lc-markup-stencil lyric-grob mkup)))
+      (if (not stil)
+          0.0
+          (let ((ext (ly:stencil-extent stil X)))
+            (if (interval-empty? ext)
+                0.0
+                (max 0.0 (interval-length ext)))))))
 
-  (define (lc-line thick x1 y1 x2 y2)
-    (make-line-stencil thick x1 y1 x2 y2))
+  (define (lc-gray-stencil stil)
+    (if (ly:stencil? stil)
+        (ly:stencil-in-color stil
+                             lc-rhythm-gray lc-rhythm-gray lc-rhythm-gray)
+        stil))
 
-  (define (lc-combine-stencils stils)
-    (let loop ((rest stils) (acc empty-stencil))
-      (if (null? rest)
-          acc
-          (loop (cdr rest) (ly:stencil-add acc (car rest))))))
+  (define (lc-rhythm-line thick x1 y1 x2 y2)
+    (lc-gray-stencil (make-line-stencil thick x1 y1 x2 y2)))
 
-  ;; Stencil vectoriel pour un crochet de liaison de tenue (angles droits,
-  ;; slots 1..4, accord entier ou partiel, sauts de ligne \break).
-  (define (lc-tie-bracket-stencil grob)
+  (define (lc-grob-left-x grob common-x)
+    (let* ((ext (ly:grob-extent grob common-x X)))
+      (if (interval-empty? ext)
+          (ly:grob-relative-coordinate grob common-x X)
+          (car ext))))
+
+  (define (lc-grob-right-x grob common-x)
+    (let* ((ext (ly:grob-extent grob common-x X)))
+      (if (interval-empty? ext)
+          (ly:grob-relative-coordinate grob common-x X)
+          (cdr ext))))
+
+  ;; Stencil vectoriel d'une barre horizontale fine grise + rappel apres \break.
+  (define (lc-rhythm-bar-stencil grob)
     (let* ((details (ly:grob-property grob 'details '()))
-           (slot (or (assq-ref details 'slot) 1))
-           (mode (or (assq-ref details 'mode) 'single))
-           (prefix-mkup (assq-ref details 'prefix))
-           (target-mkup (assq-ref details 'target))
+           (lane (or (assq-ref details 'lane) 0))
+           (item-mkup (assq-ref details 'item))
+           (reminder-mkup (assq-ref details 'reminder))
            (start-lyric (assq-ref details 'start-lyric))
            (end-lyric (assq-ref details 'end-lyric))
-           (end-mus-col (assq-ref details 'end-mus-col))
-           (end-is-bar (assq-ref details 'end-is-bar))
-           (has-same-dir-stop (assq-ref details 'has-same-dir-stop))
-           (same-dir-starts (or (assq-ref details 'same-dir-starts) '()))
-           (cluster-box (assq-ref details 'cluster-lyrics))
-           (covered (if (pair? cluster-box) (car cluster-box) '()))
            (left-bound (ly:spanner-bound grob LEFT))
            (right-bound (ly:spanner-bound grob RIGHT)))
       (if (or (not (ly:grob? left-bound)) (not (ly:grob? right-bound)))
@@ -145,304 +122,165 @@ global = {
                                          start-lyric))
                  (valid-end-lyric (and (not broken-right)
                                        (not end-at-line-break?)
-                                       (not end-is-bar)
                                        (same-sys? end-lyric)
                                        end-lyric))
-                 (valid-end-mus (and (not broken-right)
-                                     (not end-at-line-break?)
-                                     (not end-is-bar)
-                                     (same-sys? end-mus-col)
-                                     end-mus-col))
-                 (dir (if (or (= slot 1) (= slot 3)) DOWN UP))
-                 (outer? (or (= slot 3) (= slot 4)))
                  (layout (ly:grob-layout grob))
                  (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
-                 (thick (* line-thick lc-tie-thickness-factor))
-                 (leg-h (* lc-tie-leg-height (if outer? lc-tie-outer-factor 1.0)))
+                 (thick (* line-thick lc-rhythm-thickness-factor))
+                 (y-bar (+ (* lane lc-rhythm-dy) lc-rhythm-bar-mid-y))
                  (x-refs (filter ly:grob?
                                  (list grob left-bound right-bound
-                                       valid-start-lyric
-                                       valid-end-lyric
-                                       valid-end-mus)))
+                                       valid-start-lyric valid-end-lyric)))
                  (common-x (ly:grob-common-refpoint-of-array
                             grob (ly:grob-list->grob-array x-refs) X))
                  (spanner-x (ly:grob-relative-coordinate grob common-x X))
-                 (start-vals
-                  (if broken-left
-                      (let ((bext (ly:grob-extent left-bound common-x X)))
-                        (list (+ (if (interval-empty? bext)
-                                     (ly:grob-relative-coordinate left-bound common-x X)
-                                     (cdr bext))
-                                 0.35)
-                              #f))
-                      (if (ly:grob? valid-start-lyric)
-                          (call-with-values
-                              (lambda ()
-                                (lc-measure-start valid-start-lyric common-x mode
-                                                  prefix-mkup target-mkup))
-                            list)
-                          (list (ly:grob-relative-coordinate left-bound common-x X) #f))))
-                 (x-start-raw (car start-vals))
-                 (chord-ext-abs (cadr start-vals))
-                 ;; Si une liaison du meme cote finit sur le meme symbole simple,
-                 ;; decaler le depart d'un demi-ecart a droite pour une jonction nette.
+                 ;; Rappel discret en gris apres un saut de ligne \break.
+                 (rem-base-stil
+                  (and broken-left
+                       reminder-mkup
+                       (lc-markup-stencil
+                        grob (make-fontsize-markup -2 reminder-mkup))))
+                 (rem-stil (and rem-base-stil (lc-gray-stencil rem-base-stil)))
+                 (rem-width
+                  (if rem-stil
+                      (let ((ext (ly:stencil-extent rem-stil X)))
+                        (if (interval-empty? ext)
+                            0.0
+                            (max 0.0 (interval-length ext))))
+                      0.0))
+                 (x-rem-abs (+ (lc-grob-right-x left-bound common-x)
+                               lc-rhythm-break-gap))
                  (x-start-abs
-                  (if (and (not broken-left)
-                           has-same-dir-stop
-                           (eq? mode 'single))
-                      (+ x-start-raw (* 0.5 lc-tie-junction-gap))
-                      x-start-raw))
+                  (if broken-left
+                      (+ x-rem-abs rem-width lc-rhythm-after-rem-gap)
+                      (let* ((base (if (ly:grob? valid-start-lyric)
+                                       valid-start-lyric
+                                       left-bound))
+                             (x0 (lc-grob-left-x base common-x))
+                             (ref-grob (if (ly:grob? valid-start-lyric)
+                                           valid-start-lyric
+                                           grob))
+                             (w-item (lc-markup-width ref-grob item-mkup)))
+                        (+ x0 w-item lc-rhythm-start-gap))))
                  (x-end-abs
                   (cond
                    (broken-right
-                    (let ((bext (ly:grob-extent right-bound common-x X)))
-                      (if (interval-empty? bext)
-                          (ly:grob-relative-coordinate right-bound common-x X)
-                          (car bext))))
-                   ((or end-is-bar end-at-line-break?)
-                    (let ((bext (ly:grob-extent right-bound common-x X)))
-                      (- (if (interval-empty? bext)
-                             (ly:grob-relative-coordinate right-bound common-x X)
-                             (car bext))
-                         lc-tie-bar-gap)))
+                    (lc-grob-left-x right-bound common-x))
                    ((ly:grob? valid-end-lyric)
-                    (let* ((eext (ly:grob-extent valid-end-lyric common-x X))
-                           (x-center
-                            (if (interval-empty? eext)
-                                (ly:grob-relative-coordinate valid-end-lyric common-x X)
-                                (* 0.5 (+ (car eext) (cdr eext))))))
-                      (if (null? same-dir-starts)
-                          x-center
-                          (let ((min-start-x
-                                 (let loop ((st same-dir-starts) (acc #f))
-                                   (if (null? st)
-                                       acc
-                                       (let* ((si (car st))
-                                              (smode (list-ref si 0))
-                                              (spref (list-ref si 1))
-                                              (starg (list-ref si 2))
-                                              (sv (call-with-values
-                                                      (lambda ()
-                                                        (lc-measure-start valid-end-lyric common-x
-                                                                          smode spref starg))
-                                                    list))
-                                              (sx (cond
-                                                   ((eq? smode 'chord)
-                                                    (if (pair? (cadr sv))
-                                                        (car (cadr sv))
-                                                        (car sv)))
-                                                   ((eq? smode 'single)
-                                                    (+ (car sv) (* 0.5 lc-tie-junction-gap)))
-                                                   (else (car sv)))))
-                                         (loop (cdr st)
-                                               (if acc (min acc sx) sx)))))))
-                            (if min-start-x
-                                (min x-center (- min-start-x lc-tie-junction-gap))
-                                x-center)))))
-                   ((ly:grob? valid-end-mus)
-                    (ly:grob-relative-coordinate valid-end-mus common-x X))
+                    (- (lc-grob-left-x valid-end-lyric common-x)
+                       lc-rhythm-end-lyric-gap))
                    (else
-                    (ly:grob-relative-coordinate right-bound common-x X))))
+                    (- (lc-grob-left-x right-bound common-x)
+                       lc-rhythm-end-bar-gap))))
                  (x-start (- x-start-abs spanner-x))
-                 (x-end-raw (- x-end-abs spanner-x))
-                 (min-end (if (and (not broken-left) (pair? chord-ext-abs))
-                              (max (+ x-start 0.35) (- (cdr chord-ext-abs) spanner-x))
-                              (+ x-start 0.35)))
-                 (x-end (max min-end x-end-raw))
-                 ;; Reference verticale Y partagee sur toute la composante connexe
-                 ;; de liaisons chevauchantes : degage les exposants d'ornements
-                 ;; tout en maintenant un ecart strict 2/3*h entre les etages.
-                 (min-lyric-y
-                  (let loop ((ls covered) (acc lc-base-y-down))
-                    (if (null? ls)
-                        acc
-                        (let* ((lg (car ls))
-                               (ye (if (ly:grob? lg) (ly:grob-extent lg lg Y) '(0 . 0))))
-                          (loop (cdr ls)
-                                (if (interval-empty? ye) acc (min acc (car ye))))))))
-                 (max-lyric-y
-                  (let loop ((ls covered) (acc lc-base-y-up))
-                    (if (null? ls)
-                        acc
-                        (let* ((lg (car ls))
-                               (ye (if (ly:grob? lg) (ly:grob-extent lg lg Y) '(0 . 0))))
-                          (loop (cdr ls)
-                                (if (interval-empty? ye) acc (max acc (cdr ye))))))))
-                 (y-tip (if (= dir DOWN)
-                            (- min-lyric-y lc-tie-text-gap)
-                            (+ max-lyric-y lc-tie-text-gap)))
-                 (y-bar (+ y-tip (* dir leg-h)))
-                 (parts '()))
-            ;; 1. Barre horizontale fine a retours verticaux pour accord entier tenu.
-            (when (and (not broken-left) (pair? chord-ext-abs))
-              (let* ((cx0 (- (car chord-ext-abs) spanner-x))
-                     (cx1 (- (cdr chord-ext-abs) spanner-x))
-                     (y-chord (+ y-tip (* dir lc-chord-tick-height))))
-                (set! parts (cons (lc-line thick cx0 y-chord cx1 y-chord) parts))
-                (set! parts (cons (lc-line thick cx0 y-chord cx0 y-tip) parts))
-                (set! parts (cons (lc-line thick cx1 y-chord cx1 y-tip) parts))
-                (set! parts (cons (lc-line thick x-start y-chord x-start y-bar) parts))))
-            ;; 2. Patte verticale gauche d'une liaison simple ou partielle.
-            (when (and (not broken-left) (not (pair? chord-ext-abs)))
-              (set! parts (cons (lc-line thick x-start y-tip x-start y-bar) parts)))
-            ;; 3. Trait horizontal principal.
-            (set! parts (cons (lc-line thick x-start y-bar x-end y-bar) parts))
-            ;; 4. Patte verticale droite (sauf si casse a droite par \break).
-            (when (not broken-right)
-              (set! parts (cons (lc-line thick x-end y-bar x-end y-tip) parts)))
-            (lc-combine-stencils parts)))))
+                 (x-end (- x-end-abs spanner-x))
+                 (bar-stil
+                  (if (> x-end (+ x-start lc-rhythm-min-length))
+                      (lc-rhythm-line thick x-start y-bar x-end y-bar)
+                      empty-stencil))
+                 (rem-placed
+                  (if rem-stil
+                      (ly:stencil-translate
+                       rem-stil
+                       (cons (- x-rem-abs spanner-x)
+                             (* lane lc-rhythm-dy)))
+                      empty-stencil)))
+            (ly:stencil-add bar-stil rem-placed)))))
 
-  (define (lc-make-ties-layer context)
-    (let ((active-ties (make-hash-table))
-          (new-ties '())
-          (step-stops '())
-          (cluster-box #f))
-      (define (ensure-cluster!)
-        (when (not cluster-box)
-          (set! cluster-box (list '())))
-        cluster-box)
-      (define (cluster-add-lyric! lg)
-        (when (and cluster-box (ly:grob? lg))
-          (set-car! cluster-box (cons lg (car cluster-box)))))
-      (define (finish-tie! trans id col mus-col lyric end-is-bar same-dir-starts)
-        (let ((entry (hashv-ref active-ties id #f)))
+  ;; Fabrique de la couche « rythme » pour l'engraver Lyrics.
+  (define (lc-make-rhythm-layer context)
+    (let ((active-bars (make-hash-table))
+          (new-bars '())
+          (step-stops '()))
+      (define (finish-bar! trans id col lyric at-bar)
+        (let ((entry (hashv-ref active-bars id #f)))
           (when entry
             (let* ((sp (car entry))
                    (det (cdr entry)))
-              (set! det (acons 'end-lyric lyric det))
-              (set! det (acons 'end-mus-col mus-col det))
-              (set! det (acons 'end-is-bar end-is-bar det))
-              (set! det (acons 'same-dir-starts same-dir-starts det))
+              (set! det (acons 'end-lyric (if at-bar #f lyric) det))
               (ly:grob-set-property! sp 'details det)
               (ly:spanner-set-bound! sp RIGHT col)
               (ly:engraver-announce-end-grob trans sp '())
-              (hashv-remove! active-ties id)))))
+              (hashv-remove! active-bars id)))))
       (list
        (cons 'on-event
              (lambda (trans ev)
                (case (car ev)
-                 ((tie-stop)
+                 ((bar-stop)
                   (set! step-stops (cons (cdr ev) step-stops)))
-                 ((tie-start)
+                 ((bar-start)
                   (let* ((info (cdr ev))
                          (id (list-ref info 0))
-                         (slot (list-ref info 1))
-                         (mode (list-ref info 2))
-                         (prefix (list-ref info 3))
-                         (target (list-ref info 4))
+                         (lane (list-ref info 1))
+                         (item (list-ref info 2))
+                         (reminder (list-ref info 3))
                          (sp (ly:engraver-make-spanner trans 'HorizontalBracket '()))
-                         (dir (if (or (= slot 1) (= slot 3)) DOWN UP))
-                         (det (list (cons 'slot slot)
-                                    (cons 'mode mode)
-                                    (cons 'prefix prefix)
-                                    (cons 'target target)
+                         (det (list (cons 'lane lane)
+                                    (cons 'item item)
+                                    (cons 'reminder reminder)
                                     (cons 'start-lyric #f)
-                                    (cons 'cluster-lyrics #f))))
+                                    (cons 'end-lyric #f))))
                     (ly:grob-set-property! sp 'outside-staff-priority #f)
                     (ly:grob-set-property! sp 'Y-offset 0)
-                    (ly:grob-set-property! sp 'direction dir)
+                    (ly:grob-set-property! sp 'direction CENTER)
                     (ly:grob-set-property! sp 'bracket-flare '(0 . 0))
-                    (ly:grob-set-property! sp 'thickness lc-tie-thickness-factor)
-                    (ly:grob-set-property! sp 'stencil lc-tie-bracket-stencil)
+                    (ly:grob-set-property! sp 'thickness lc-rhythm-thickness-factor)
+                    (ly:grob-set-property! sp 'stencil lc-rhythm-bar-stencil)
                     (ly:grob-set-property! sp 'vertical-skylines
                                            grob::unpure-vertical-skylines-from-stencil)
                     (ly:grob-set-property! sp 'Y-extent ly:grob::stencil-height)
                     (ly:grob-set-property! sp 'details det)
-                    (set! new-ties (cons (cons id (cons sp det)) new-ties)))))))
+                    (set! new-bars (cons (cons id (cons sp det)) new-bars)))))))
        (cons 'on-timestep
              (lambda (trans mus-col cmd-col step-lyric)
-               ;; Recenser les directions (DOWN / UP) des liaisons qui s'achevent
-               ;; et de celles qui demarrent sur cette meme colonne, afin d'eviter
-               ;; tout chevauchement entre fin et debut d'un meme cote.
-               (let ((starts-down '())
-                     (starts-up '())
-                     (has-stop-down #f)
-                     (has-stop-up #f))
-                 (for-each
-                  (lambda (item)
-                    (let* ((det (cdr (cdr item)))
-                           (sl (or (assq-ref det 'slot) 1))
-                           (info (list (or (assq-ref det 'mode) 'single)
-                                       (assq-ref det 'prefix)
-                                       (assq-ref det 'target))))
-                      (if (or (= sl 1) (= sl 3))
-                          (set! starts-down (cons info starts-down))
-                          (set! starts-up (cons info starts-up)))))
-                  new-ties)
-                 ;; 1. Fermer les liaisons qui s'achevent a ce pas de temps.
-                 ;; Borne RIGHT systematiquement sur cmd-col (NonMusicalPaperColumn,
-                 ;; toujours breakable : evite tout debordement apres un saut de
-                 ;; ligne sur barre de reprise et toute colonne finale non breakable).
-                 (for-each
-                  (lambda (stop-info)
-                    (let* ((id (car stop-info))
-                           (at-bar (cadr stop-info))
-                           (entry (hashv-ref active-ties id #f))
-                           (sl (if entry (or (assq-ref (cdr entry) 'slot) 1) 1))
-                           (down? (or (= sl 1) (= sl 3)))
-                           (same-starts (if at-bar
-                                            '()
-                                            (if down? starts-down starts-up)))
-                           (col (if (ly:grob? cmd-col) cmd-col mus-col)))
-                      (when (and entry (not at-bar))
-                        (if down?
-                            (set! has-stop-down #t)
-                            (set! has-stop-up #t)))
-                      (finish-tie! trans id col
-                                   (if at-bar #f mus-col)
+               ;; 1. Fermer les barres qui s'achevent a ce pas de temps.
+               (for-each
+                (lambda (stop-info)
+                  (let* ((id (car stop-info))
+                         (at-bar (cadr stop-info))
+                         (entry (hashv-ref active-bars id #f))
+                         (col (if (ly:grob? cmd-col) cmd-col mus-col)))
+                    (when entry
+                      (finish-bar! trans id col
                                    (if at-bar #f step-lyric)
-                                   at-bar
-                                   same-starts)))
-                  (reverse step-stops))
-                 ;; 2. Reinitialiser le cluster vertical si plus aucune liaison active.
-                 (when (= (hash-count (const #t) active-ties) 0)
-                   (set! cluster-box #f))
-                 (when (or (> (hash-count (const #t) active-ties) 0)
-                           (not (null? new-ties)))
-                   (ensure-cluster!)
-                   (cluster-add-lyric! step-lyric))
-                 ;; 3. Finaliser les nouvelles liaisons demarrees a ce pas de temps.
-                 (for-each
-                  (lambda (item)
-                    (let* ((id (car item))
-                           (entry (cdr item))
-                           (sp (car entry))
-                           (det (cdr entry))
-                           (sl (or (assq-ref det 'slot) 1))
-                           (same-stop (if (or (= sl 1) (= sl 3))
-                                          has-stop-down
-                                          has-stop-up)))
-                      (set! det (acons 'start-lyric step-lyric
-                                       (assq-remove! det 'start-lyric)))
-                      (set! det (acons 'cluster-lyrics cluster-box
-                                       (assq-remove! det 'cluster-lyrics)))
-                      (set! det (acons 'has-same-dir-stop same-stop
-                                       (assq-remove! det 'has-same-dir-stop)))
-                      (set-cdr! entry det)
-                      (ly:grob-set-property! sp 'details det)
-                      (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
-                      (hashv-set! active-ties id entry)))
-                  (reverse new-ties)))
-               (set! new-ties '())
+                                   at-bar))))
+                (reverse step-stops))
+               ;; 2. Finaliser les nouvelles barres demarrees a ce pas de temps.
+               (for-each
+                (lambda (item)
+                  (let* ((id (car item))
+                         (entry (cdr item))
+                         (sp (car entry))
+                         (det (cdr entry))
+                         (det (acons 'start-lyric step-lyric
+                                     (assq-remove! det 'start-lyric))))
+                    (set-cdr! entry det)
+                    (ly:grob-set-property! sp 'details det)
+                    (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
+                    (hashv-set! active-bars id entry)))
+                (reverse new-bars))
+               (set! new-bars '())
                (set! step-stops '())))
        (cons 'on-finalize
              (lambda (trans cmd-col)
                (when (ly:grob? cmd-col)
                  (let ((ids '()))
-                   (hash-for-each (lambda (id _entry) (set! ids (cons id ids))) active-ties)
-                   (for-each (lambda (id) (finish-tie! trans id cmd-col #f #f #t '())) ids))))))))
+                   (hash-for-each (lambda (id _entry) (set! ids (cons id ids))) active-bars)
+                   (for-each (lambda (id)
+                               (finish-bar! trans id cmd-col #f #t))
+                             (sort ids <)))))))))
 
-  (lc-register-annotation-layer! lc-make-ties-layer)
+  (lc-register-annotation-layer! lc-make-rhythm-layer)
 
-  (define lcTieStart
-    (define-music-function (id slot mode prefix target)
-      (integer? integer? symbol? markup? markup?)
-      (lc-emit-annotation (list 'tie-start id slot mode prefix target))))
+  (define lcBarStart
+    (define-music-function (id lane item reminder)
+      (integer? integer? markup? markup?)
+      (lc-emit-annotation (list 'bar-start id lane item reminder))))
 
-  (define lcTieStop
+  (define lcBarStop
     (define-music-function (id at-bar)
       (integer? boolean?)
-      (lc-emit-annotation (list 'tie-stop id at-bar))))
+      (lc-emit-annotation (list 'bar-stop id at-bar))))
 
   ;; Engraver Scheme extensible installe dans le contexte Lyrics.
   ;; Les spanners sont crees dans process-music (via 'on-event) afin que
@@ -498,25 +336,25 @@ global = {
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAuto = \lyricmode {
-  \skip 8. "↹"16 "d"8. \lcTieStart #1 #1 #'single "" "h" "h"16 |
-  "u"8 \lcTieStop #1 ##f "h"8 \lcTieStart #2 #1 #'single "" "c" "c"8 \lcTieStart #3 #2 #'single "" "d" "d"8 "(pé)"16 \lcTieStop #2 ##f \skip 8 \lcTieStop #3 ##f "c"16 "z"8. \lcTieStart #4 #1 #'single "" "⥎" "⥎"16 |
-  \lcTieStart #5 #2 #'single "" "o" "o"8. \lcTieStop #4 ##f "⥎"16 "d"8 \lcTieStart #6 #1 #'single "" "↹" "↹"16 "."32*2/3 "é"32*2/3 "4"32*2/3 \lcTieStart #7 #3 #'partial "(." "é" "(.é)"8. \lcTieStop #6 ##f "↹"16 "d"8. \lcTieStart #8 #1 #'single "" "h" "h"16 |
-  \lcTieStop #5 ##t "⥘"8 \lcTieStop #8 ##f "h"8 \lcTieStop #7 ##f \lcTieStart #9 #1 #'single "" "d" "d"8 \lcTieStart #10 #2 #'single "" "é" "é"8 \grace { \skip 8 } "⥣"16 \lcTieStop #9 ##f \skip 8 \lcTieStop #10 ##f "⥎"16 "(é⥤)"8. "s"16 |
-  \grace { \skip 8 } \lcTieStart #11 #1 #'partial "(." "⥤" "(.⥤)"8. "d"16 "h"8. \lcTieStop #11 ##f \lcTieStart #12 #1 #'partial "(" "c" "(c⥎)"16 "⥎"8. \lcTieStop #12 ##f "c"16 \markup \concat { "(" "c" \lower #0.4 \fontsize #-3 "hch" "⥎" \lower #0.4 \fontsize #-3 "z⥎z" ")" }8 \lcTieStart #13 #1 #'single "" "d" "d"16 \lcTieStart #14 #2 #'single "" "c" "c"16 |
-  \lcTieStart #15 #3 #'single "" "é" "é"8 \lcTieStop #14 ##f "c"8 \lcTieStart #16 #2 #'single "" "h" "h"8. \lcTieStop #13 ##f "d"16 \grace { \skip 8 } \lcTieStart #17 #1 #'partial "(e" "✕" "(e✕)"8. \lcTieStop #16 ##f "h"16 "c"8. \lcTieStart #18 #2 #'single "" "z" "z"16 |
-  "u"8 \lcTieStop #18 ##f "z"8 \lcTieStop #15 ##f "6"16 \lcTieStop #17 ##f "✕"16 "d"16 "é"16 \grace { \skip 8 } \lcTieStart #19 #1 #'partial "(q" "." \lcTieStart #20 #2 #'partial "(q." "4" "(q.4)"8. "d"16 "h"8. \lcTieStart #21 #3 #'single "" "c" "c"16 |
-  "a"8 \lcTieStop #21 ##f "c"8 \lcTieStop #19 ##f "h"16 \lcTieStop #20 ##f "4"16 "✕"16 "."16 \grace { \skip 8 } \lcTieStart #22 #1 #'partial "(y" "⥘" \lcTieStart #23 #2 #'partial "(y⥘" "é" "(y⥘é)"8. "✕"16 "d"8. "❜"16 |
-  \grace { \skip 8 } "(⥢d)"4 \lcTieStop #22 ##f \lcTieStop #23 ##f "(.h)"8 \lcTieStart #24 #1 #'partial "(y" "é" "(yé)"16 \lcTieStart #25 #2 #'single "" "c" "c"16 "a"8 \lcTieStop #24 ##f \lcTieStart #26 #1 #'single "" "." "."8 "(⥒4)"8 \lcTieStop #25 ##f "c"16 "h"16 |
-  \grace { \lcTieStop #26 ##t \skip 8 } \lcTieStart #27 #1 #'partial "(" "y" "(yé✕c)"8. "a"16 "u"8. "o"16 "⥘"8. "⥎"16 "⥤"8. \lcTieStart #28 #2 #'single "" "s" "s"16 |
-  \lcTieStop #27 ##t "(⥣éd)"8. \lcTieStop #28 ##f "⥎"16 "⥤"8. "s"16 \grace { \skip 8 } "(uéà6)"8 "z"16 "6"16 \grace { \skip 8 } "(4z)"8 "é"16 "⥎"16 |
-  \grace { \skip 8 } \lcTieStart #29 #1 #'partial "(" "." "(.⥤)"4 \grace { \skip 8 } "z"8 "u"8 "q"8. "t"16 "s"8 \lcTieStop #29 ##f \skip 16 \lcTieStart #30 #1 #'single "" "n" "n"16 |
-  "(?bc)"8. \lcTieStop #30 ##f "t"16 "s"8. "n"16 \grace { \skip 8 } "(obdƒ)"8. \grace { \skip 8 } "⥕"16 \markup \concat { "(" "à" "⥕" \lower #0.4 \fontsize #-3 "r⥕r" ")" }8 "b"16 "n"16 |
-  \lcTieStart #31 #1 #'partial "(" "é" \markup \concat { "(" "é" "n" \lower #0.4 \fontsize #-3 "gng" ")" }8. "t"16 "⥎"8 "t"32 "g"32 "n"32 "r"32 \grace { \skip 8 } \lcTieStart #32 #2 #'partial "(n" "⥕" "(n⥕)"8. \lcTieStop #31 ##f "u"16 "o"8. \lcTieStop #32 ##f "(⥘⥕)"16 |
-  \lcTieStart #33 #1 #'partial "(" "q" \lcTieStart #34 #2 #'partial "(qz⥤n" "⥕" "(qz⥤n⥕)"4 \lcTieStart #35 #3 #'single "" "." "."8. \lcTieStop #34 ##f "r"16 \lcTieStart #36 #2 #'partial "(z⥤" "r" "(z⥤r)"8 \lcTieStop #35 ##f \skip 16 \lcTieStop #33 ##f "j"16 "u"8. \lcTieStop #36 ##f "(or)"16 |
-  \lcTieStart #37 #1 #'partial "(" "y" "(yz⥎gr)"8 \lcTieStart #38 #2 #'single "" "⥘" "⥘"16 "v"16 "⥕"16 "r"16 "n"16 "g"16 "(dc⥎n)"8. "s"16 "⥤"16*2/3 "⥎"16*2/3 "z"16*2/3 "c"16*2/3 "h"16*2/3 \lcTieStart #39 #3 #'single "" "d" "d"16*2/3 |
-  \lcTieStop #37 ##t \lcTieStop #38 ##t "(.h⥤)"8 \lcTieStart #40 #1 #'single "" "q" "q"16 \lcTieStop #39 ##f "⥎"16 "z"16 "c"16 "h"16 \lcTieStart #41 #2 #'single "" "d" "d"16 \lcTieStop #40 ##f \lcTieStart #42 #1 #'partial "(é" "c" "(éc)"8. "."32 "⥘"32 "o"16 "u"16 "a"16 "⥢"16 |
-  \lcTieStart #43 #3 #'single "" "e" "e"4. \lcTieStop #41 ##f \lcTieStop #42 ##f "h"16*2/3 "d"16*2/3 "h"16*2/3 \markup \concat { "(" "✕" "↹" "c" \lower #0.4 \fontsize #-3 "hch" ")" }4. "d"16*2/3 "h"16*2/3 "↹"16*2/3 |
-  \grace { \lcTieStop #43 ##t \skip 8 } \lcTieStart #44 #1 #'partial "(p" "d" "(pd)"8 "."8 "⥘"8 \lcTieStart #45 #2 #'single "" "é" "é"8 "(u⥘)"2 \lcTieStop #44 ##t \lcTieStop #45 ##t |
+  "⏚"8. "↹"16 "d"8. \lcBarStart #1 #2 "h" "h" \markup \overlay { \raise #4.8 "h" }16 |
+  \lcBarStart #2 #1 "u" "u" \markup \overlay { \raise #2.4 "u" }8 \lcBarStop #1 ##f \markup \overlay { \raise #4.8 "h" }8 \lcBarStart #3 #4 "c" "c" \markup \overlay { \raise #9.6 "c" }8 \lcBarStart #4 #3 "d" "d" \markup \overlay { \raise #7.2 "d" }8 \lcBarStart #5 #0 "p" "p" \markup \overlay { "p" \raise #4.8 "é" }16 \lcBarStop #3 ##f \markup \overlay { \raise #9.6 "⏚" }8 \lcBarStop #4 ##f \markup \overlay { \raise #4.8 "c" }16 \markup \overlay { \raise #4.8 "z" }8. \lcBarStart #6 #2 "⥎" "⥎" \markup \overlay { \raise #4.8 "⥎" }16 |
+  \lcBarStop #2 ##f \lcBarStop #5 ##f \lcBarStart #7 #0 "o" "o" "o"8. \lcBarStop #6 ##f \markup \overlay { \raise #2.4 "⥎" }16 \markup \overlay { \raise #2.4 "d" }8 \lcBarStart #8 #3 "↹" "↹" \markup \overlay { \raise #7.2 "↹" }16 \markup \overlay { \raise #2.4 "." }32*2/3 \markup \overlay { \raise #2.4 "é" }32*2/3 \markup \overlay { \raise #2.4 "4" }32*2/3 \lcBarStart #9 #1 "." "." \lcBarStart #10 #2 "é" "é" \markup \overlay { \raise #2.4 "." \raise #4.8 "é" }8. \lcBarStop #8 ##f \markup \overlay { \raise #7.2 "↹" }16 \markup \overlay { \raise #7.2 "d" }8. \lcBarStart #11 #3 "h" "h" \markup \overlay { \raise #7.2 "h" }16 |
+  \lcBarStop #7 ##f \lcBarStop #9 ##f \lcBarStart #12 #0 "⥘" "⥘" "⥘"8 \lcBarStop #11 ##f \markup \overlay { \raise #7.2 "h" }8 \lcBarStop #10 ##f \lcBarStart #13 #2 "d" "d" \markup \overlay { \raise #4.8 "d" }8 \lcBarStart #14 #1 "é" "é" \markup \overlay { \raise #2.4 "é" }8 \grace { \skip 8 } \lcBarStop #12 ##f \lcBarStart #15 #0 "⥣" "⥣" "⥣"16 \lcBarStop #13 ##f \markup \overlay { \raise #4.8 "⏚" }8 \lcBarStop #14 ##f \markup \overlay { \raise #2.4 "⥎" }16 \lcBarStart #16 #1 "é" "é" \markup \overlay { \raise #2.4 "é" \raise #4.8 "⥤" }8. \markup \overlay { \raise #4.8 "s" }16 |
+  \grace { \lcBarStop #15 ##t \lcBarStop #16 ##t \skip 8 } \lcBarStart #17 #0 "." "." \lcBarStart #18 #2 "⥤" "⥤" \markup \overlay { "." \raise #4.8 "⥤" }8. \markup \overlay { \raise #2.4 "d" }16 \markup \overlay { \raise #2.4 "h" }8. \lcBarStop #18 ##f \lcBarStart #19 #1 "c" "c" \markup \overlay { \raise #2.4 "c" \raise #4.8 "⥎" }16 \lcBarStart #20 #2 "⥎" "⥎" \markup \overlay { \raise #4.8 "⥎" }8. \lcBarStop #19 ##f \markup \overlay { \raise #2.4 "c" }16 \lcBarStop #20 ##f \lcBarStart #21 #3 \markup \concat { "⥎" \lower #0.4 \fontsize #-3 "z⥎z" } "⥎" \markup \overlay { \raise #2.4 \concat { "c" \lower #0.4 \fontsize #-3 "hch" } \raise #7.2 \concat { "⥎" \lower #0.4 \fontsize #-3 "z⥎z" } }8 \lcBarStart #22 #2 "d" "d" \markup \overlay { \raise #4.8 "d" }16 \lcBarStop #21 ##f \lcBarStart #23 #3 "c" "c" \markup \overlay { \raise #7.2 "c" }16 |
+  \lcBarStop #17 ##f \lcBarStart #24 #1 "é" "é" \markup \overlay { \raise #2.4 "é" }8 \lcBarStop #23 ##f \markup \overlay { \raise #7.2 "c" }8 \lcBarStart #25 #3 "h" "h" \markup \overlay { \raise #7.2 "h" }8. \lcBarStop #22 ##f \markup \overlay { \raise #4.8 "d" }16 \grace { \skip 8 } \lcBarStart #26 #0 "e" "e" \lcBarStart #27 #2 "✕" "✕" \markup \overlay { "e" \raise #4.8 "✕" }8. \lcBarStop #25 ##f \markup \overlay { \raise #7.2 "h" }16 \markup \overlay { \raise #7.2 "c" }8. \lcBarStart #28 #3 "z" "z" \markup \overlay { \raise #7.2 "z" }16 |
+  \lcBarStop #26 ##f \lcBarStart #29 #0 "u" "u" "u"8 \lcBarStop #28 ##f \markup \overlay { \raise #7.2 "z" }8 \lcBarStop #24 ##f \lcBarStart #30 #3 "6" "6" \markup \overlay { \raise #7.2 "6" }16 \lcBarStop #27 ##f \markup \overlay { \raise #2.4 "✕" }16 \markup \overlay { \raise #2.4 "d" }16 \markup \overlay { \raise #2.4 "é" }16 \grace { \skip 8 } \lcBarStop #29 ##f \lcBarStop #30 ##f \lcBarStart #31 #0 "q" "q" \lcBarStart #32 #1 "." "." \lcBarStart #33 #2 "4" "4" \markup \overlay { "q" \raise #2.4 "." \raise #4.8 "4" }8. \markup \overlay { \raise #7.2 "d" }16 \markup \overlay { \raise #7.2 "h" }8. \lcBarStart #34 #3 "c" "c" \markup \overlay { \raise #7.2 "c" }16 |
+  \lcBarStop #31 ##f \lcBarStart #35 #0 "a" "a" "a"8 \lcBarStop #34 ##f \markup \overlay { \raise #7.2 "c" }8 \lcBarStop #32 ##f \lcBarStart #36 #3 "h" "h" \markup \overlay { \raise #7.2 "h" }16 \lcBarStop #33 ##f \markup \overlay { \raise #2.4 "4" }16 \markup \overlay { \raise #2.4 "✕" }16 \markup \overlay { \raise #2.4 "." }16 \grace { \skip 8 } \lcBarStop #35 ##f \lcBarStop #36 ##f \lcBarStart #37 #0 "y" "y" \lcBarStart #38 #1 "⥘" "⥘" \lcBarStart #39 #2 "é" "é" \markup \overlay { "y" \raise #2.4 "⥘" \raise #4.8 "é" }8. \markup \overlay { \raise #7.2 "✕" }16 \markup \overlay { \raise #7.2 "d" }8. \markup \overlay { \raise #7.2 "❜" }16 |
+  \grace { \lcBarStop #37 ##t \skip 8 } \lcBarStart #40 #0 "⥢" "⥢" \markup \overlay { "⥢" \raise #7.2 "d" }4 \lcBarStop #38 ##f \lcBarStop #39 ##f \lcBarStart #41 #3 "h" "h" \markup \overlay { \raise #2.4 "." \raise #7.2 "h" }8 \lcBarStop #40 ##f \lcBarStart #42 #0 "y" "y" \lcBarStart #43 #2 "é" "é" \markup \overlay { "y" \raise #4.8 "é" }16 \lcBarStop #41 ##f \lcBarStart #44 #4 "c" "c" \markup \overlay { \raise #9.6 "c" }16 \lcBarStop #42 ##f \lcBarStart #45 #1 "a" "a" \markup \overlay { \raise #2.4 "a" }8 \lcBarStop #43 ##f \lcBarStart #46 #2 "." "." \markup \overlay { \raise #4.8 "." }8 \lcBarStart #47 #0 "⥒" "⥒" \lcBarStart #48 #3 "4" "4" \markup \overlay { "⥒" \raise #7.2 "4" }8 \lcBarStop #44 ##f \markup \overlay { \raise #9.6 "c" }16 \markup \overlay { \raise #9.6 "h" }16 |
+  \grace { \lcBarStop #45 ##t \lcBarStop #46 ##t \lcBarStop #47 ##t \lcBarStop #48 ##t \skip 8 } \lcBarStart #49 #0 "y" "y" \lcBarStart #50 #2 "é" "é" \lcBarStart #51 #3 "✕" "✕" \lcBarStart #52 #4 "c" "c" \markup \overlay { "y" \raise #4.8 "é" \raise #7.2 "✕" \raise #9.6 "c" }8. \markup \overlay { \raise #2.4 "a" }16 \markup \overlay { \raise #2.4 "u" }8. \markup \overlay { \raise #2.4 "o" }16 \lcBarStop #50 ##f \lcBarStop #51 ##f \lcBarStop #52 ##f \lcBarStart #53 #1 "⥘" "⥘" \markup \overlay { \raise #2.4 "⥘" }8. \markup \overlay { \raise #4.8 "⥎" }16 \markup \overlay { \raise #4.8 "⥤" }8. \lcBarStart #54 #3 "s" "s" \markup \overlay { \raise #7.2 "s" }16 |
+  \lcBarStop #49 ##f \lcBarStop #53 ##f \lcBarStart #55 #0 "⥣" "⥣" \lcBarStart #56 #1 "é" "é" \markup \overlay { "⥣" \raise #2.4 "é" \raise #4.8 "d" }8. \lcBarStop #54 ##f \markup \overlay { \raise #4.8 "⥎" }16 \markup \overlay { \raise #4.8 "⥤" }8. \markup \overlay { \raise #4.8 "s" }16 \grace { \skip 8 } \lcBarStop #55 ##f \lcBarStop #56 ##f \lcBarStart #57 #0 "u" "u" \lcBarStart #58 #1 "é" "é" \lcBarStart #59 #2 "à" "à" \markup \overlay { "u" \raise #2.4 "é" \raise #4.8 "à" \raise #7.2 "6" }8 \markup \overlay { \raise #7.2 "z" }16 \markup \overlay { \raise #7.2 "6" }16 \grace { \skip 8 } \lcBarStop #58 ##f \lcBarStop #59 ##f \lcBarStart #60 #2 "z" "z" \markup \overlay { \raise #2.4 "4" \raise #4.8 "z" }8 \lcBarStart #61 #1 "é" "é" \markup \overlay { \raise #2.4 "é" }16 \lcBarStop #60 ##f \markup \overlay { \raise #4.8 "⥎" }16 |
+  \grace { \lcBarStop #57 ##t \lcBarStop #61 ##t \skip 8 } \lcBarStart #62 #1 "." "." \markup \overlay { \raise #2.4 "." \raise #4.8 "⥤" }4 \grace { \skip 8 } \lcBarStart #63 #2 "z" "z" \markup \overlay { \raise #4.8 "z" }8 "u"8 \lcBarStop #63 ##f \lcBarStart #64 #0 "q" "q" "q"8. \markup \overlay { \raise #4.8 "t" }16 \markup \overlay { \raise #4.8 "s" }8 \lcBarStop #62 ##f \markup \overlay { \raise #2.4 "⏚" }16 \lcBarStart #65 #3 "n" "n" \markup \overlay { \raise #7.2 "n" }16 |
+  \lcBarStop #64 ##f \lcBarStart #66 #0 "?" "?" \lcBarStart #67 #1 "b" "b" \markup \overlay { "?" \raise #2.4 "b" \raise #4.8 "c" }8. \lcBarStop #65 ##f \markup \overlay { \raise #4.8 "t" }16 \markup \overlay { \raise #4.8 "s" }8. \markup \overlay { \raise #4.8 "n" }16 \grace { \skip 8 } \lcBarStop #66 ##f \lcBarStop #67 ##f \lcBarStart #68 #0 "o" "o" \lcBarStart #69 #1 "b" "b" \lcBarStart #70 #2 "d" "d" \markup \overlay { "o" \raise #2.4 "b" \raise #4.8 "d" \raise #7.2 "Ϟ" }8. \grace { \skip 8 } \markup \overlay { \raise #7.2 "⥕" }16 \lcBarStop #69 ##f \lcBarStop #70 ##f \lcBarStart #71 #2 \markup \concat { "⥕" \lower #0.4 \fontsize #-3 "r⥕r" } "⥕" \markup \overlay { \raise #2.4 "à" \raise #4.8 \concat { "⥕" \lower #0.4 \fontsize #-3 "r⥕r" } }8 \lcBarStart #72 #1 "b" "b" \markup \overlay { \raise #2.4 "b" }16 \lcBarStop #71 ##f \markup \overlay { \raise #4.8 "n" }16 |
+  \lcBarStop #68 ##f \lcBarStop #72 ##f \lcBarStart #73 #0 "é" "é" \markup \overlay { "é" \raise #2.4 \concat { "n" \lower #0.4 \fontsize #-3 "gng" } }8. \markup \overlay { \raise #2.4 "t" }16 \markup \overlay { \raise #2.4 "⥎" }8 \markup \overlay { \raise #2.4 "t" }32 \markup \overlay { \raise #2.4 "g" }32 \markup \overlay { \raise #2.4 "n" }32 \markup \overlay { \raise #2.4 "r" }32 \grace { \skip 8 } \lcBarStart #74 #1 "n" "n" \lcBarStart #75 #2 "⥕" "⥕" \markup \overlay { \raise #2.4 "n" \raise #4.8 "⥕" }8. \lcBarStop #73 ##f "u"16 "o"8. \lcBarStop #75 ##f \markup \overlay { "⥘" \raise #4.8 "⥕" }16 |
+  \lcBarStop #74 ##f \lcBarStart #76 #0 "q" "q" \lcBarStart #77 #2 "z" "z" \lcBarStart #78 #3 "⥤" "⥤" \lcBarStart #79 #4 "n" "n" \lcBarStart #80 #5 "⥕" "⥕" \markup \overlay { "q" \raise #4.8 "z" \raise #7.2 "⥤" \raise #9.6 "n" \raise #12 "⥕" }4 \lcBarStart #81 #1 "." "." \markup \overlay { \raise #2.4 "." }8 \lcBarStop #77 ##f \lcBarStop #78 ##f \lcBarStop #79 ##f \markup \overlay { \raise #7.2 "⏚" }16 \lcBarStop #80 ##f \markup \overlay { \raise #4.8 "r" }16 \lcBarStart #82 #2 "z" "z" \lcBarStart #83 #3 "⥤" "⥤" \lcBarStart #84 #4 "r" "r" \markup \overlay { \raise #4.8 "z" \raise #7.2 "⥤" \raise #9.6 "r" }8 \lcBarStop #81 ##f \markup \overlay { \raise #2.4 "⏚" }16 \lcBarStop #76 ##f "j"16 "u"8. \lcBarStop #84 ##f \markup \overlay { "o" \raise #9.6 "r" }16 |
+  \lcBarStop #82 ##f \lcBarStop #83 ##f \lcBarStart #85 #0 "y" "y" \lcBarStart #86 #2 "z" "z" \lcBarStart #87 #3 "⥎" "⥎" \lcBarStart #88 #4 "g" "g" \lcBarStart #89 #5 "r" "r" \markup \overlay { "y" \raise #4.8 "z" \raise #7.2 "⥎" \raise #9.6 "g" \raise #12 "r" }8 \lcBarStart #90 #1 "⥘" "⥘" \markup \overlay { \raise #2.4 "⥘" }16 \lcBarStop #86 ##f \lcBarStop #87 ##f \lcBarStop #88 ##f \lcBarStop #89 ##f \markup \overlay { \raise #4.8 "v" }16 \markup \overlay { \raise #4.8 "⥕" }16 \markup \overlay { \raise #4.8 "r" }16 \markup \overlay { \raise #4.8 "n" }16 \markup \overlay { \raise #4.8 "g" }16 \markup \overlay { \raise #4.8 "d" \raise #7.2 "c" \raise #9.6 "⥎" \raise #12 "n" }8. \markup \overlay { \raise #4.8 "s" }16 \markup \overlay { \raise #4.8 "⥤" }16*2/3 \markup \overlay { \raise #4.8 "⥎" }16*2/3 \markup \overlay { \raise #4.8 "z" }16*2/3 \markup \overlay { \raise #4.8 "c" }16*2/3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcBarStart #91 #2 "d" "d" \markup \overlay { \raise #4.8 "d" }16*2/3 |
+  \lcBarStop #85 ##f \lcBarStop #90 ##f \lcBarStart #92 #1 "." "." \lcBarStart #93 #3 "h" "h" \lcBarStart #94 #4 "⥤" "⥤" \markup \overlay { \raise #2.4 "." \raise #7.2 "h" \raise #9.6 "⥤" }8 \lcBarStart #95 #0 "q" "q" "q"16 \lcBarStop #91 ##f \lcBarStop #93 ##f \lcBarStop #94 ##f \markup \overlay { \raise #4.8 "⥎" }16 \markup \overlay { \raise #4.8 "z" }16 \markup \overlay { \raise #4.8 "c" }16 \markup \overlay { \raise #4.8 "h" }16 \lcBarStart #96 #2 "d" "d" \markup \overlay { \raise #4.8 "d" }16 \lcBarStop #92 ##f \lcBarStop #95 ##f \lcBarStart #97 #3 "c" "c" \markup \overlay { "é" \raise #7.2 "c" }8. "."32 "⥘"32 "o"16 "u"16 "a"16 "⥢"16 |
+  \lcBarStart #98 #1 "e" "e" \markup \overlay { \raise #2.4 "e" }4. \lcBarStop #96 ##f \lcBarStop #97 ##f \markup \overlay { \raise #4.8 "h" }16*2/3 \markup \overlay { \raise #4.8 "d" }16*2/3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcBarStart #99 #0 "✕" "✕" \markup \overlay { "✕" \raise #4.8 "↹" \raise #7.2 \concat { "c" \lower #0.4 \fontsize #-3 "hch" } }4. \markup \overlay { \raise #4.8 "d" }16*2/3 \markup \overlay { \raise #4.8 "h" }16*2/3 \markup \overlay { \raise #4.8 "↹" }16*2/3 |
+  \grace { \lcBarStop #98 ##t \lcBarStop #99 ##t \skip 8 } \lcBarStart #100 #0 "p" "p" \lcBarStart #101 #4 "d" "d" \markup \overlay { "p" \raise #9.6 "d" }8 \markup \overlay { \raise #2.4 "." }8 \markup \overlay { \raise #2.4 "⥘" }8 \lcBarStart #102 #3 "é" "é" \markup \overlay { \raise #7.2 "é" }8 \markup \overlay { \raise #2.4 "u" \raise #4.8 "⥘" }2 \lcBarStop #100 ##f \lcBarStop #101 ##f \lcBarStop #102 ##f |
 }
 
 \score {

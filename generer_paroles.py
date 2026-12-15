@@ -39,13 +39,17 @@ except ImportError:  # pragma: no cover - import en sous-paquet
     from . import annotations_paroles as ap  # type: ignore[no-redef]
 
 AnnotationColonne = ap.AnnotationColonne
+BarreRythme = ap.BarreRythme
+ElementRythme = ap.ElementRythme
 ItemGroupe = ap.ItemGroupe
-LiaisonTenue = ap.LiaisonTenue
 MARQUEUR_ANNOTATIONS_DEBUT = ap.MARQUEUR_ANNOTATIONS_DEBUT
 MARQUEUR_ANNOTATIONS_FIN = ap.MARQUEUR_ANNOTATIONS_FIN
 OptionsAnnotations = ap.OptionsAnnotations
-ResultatLiaisons = ap.ResultatLiaisons
-calculer_liaisons_tenue = ap.calculer_liaisons_tenue
+ResultatRythme = ap.ResultatRythme
+SilenceRythme = ap.SilenceRythme
+calculer_rythme = ap.calculer_rythme
+formater_attaque_rythme = ap.formater_attaque_rythme
+formater_silence_rythme = ap.formater_silence_rythme
 
 # ---------------------------------------------------------------------------
 # Constantes
@@ -105,6 +109,7 @@ class Regles:
     groupe_fin: str = ")"
     ordre_groupe: str = "grave_aigu"
     repli: str = "?{note}"
+    silence: str = "⏚"
     collisions: list[tuple[str, list[int]]] = field(default_factory=list)
     doublons_hauteurs: list[str] = field(default_factory=list)
     # Ornements baroques extensibles : ``ornement.<nom> = principal | suite``.
@@ -200,8 +205,9 @@ class Evenement:
     items_groupe: list[ItemGroupe] = field(default_factory=list)
     annotations: AnnotationColonne = field(default_factory=AnnotationColonne)
     couches_annotations: tuple[str, ...] = ()
-    liaisons_debut: list[LiaisonTenue] = field(default_factory=list)
-    liaisons_ignorees: int = 0
+    barres_debut: list[BarreRythme] = field(default_factory=list)
+    silences: list[SilenceRythme] = field(default_factory=list)
+    pistes_max: int = 0
 
 
 @dataclass
@@ -1266,6 +1272,8 @@ def charger_regles(chemin: str | Path) -> Regles:
             regles.ordre_groupe = valeur
         elif cle == "repli":
             regles.repli = valeur
+        elif cle == "silence":
+            regles.silence = valeur
         else:
             # Règle d'ornement baroque : ``ornement.<nom> = principal | suite``.
             suffixe_ornement = _RE_ORNEMENT.match(cle)
@@ -2309,7 +2317,7 @@ def construire_evenements(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
-    liaisons: bool = True,
+    rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
 ) -> tuple[list[Evenement], Fraction]:
     """Construit la séquence temporelle des paroles et des silences.
@@ -2326,16 +2334,19 @@ def construire_evenements(
     altérations accidentelles déjà vues dans la mesure sont transmises à la
     résolution diatonique.
 
-    ``liaisons`` (ou ``options_annotations``) active le rendu vectoriel des
-    liaisons de tenue (``Tie``) sur la ligne ``Lyrics``. Lorsqu'elle est
-    désactivée, aucune frontière ni marqueur d'annotation n'est ajouté.
+    ``rythme`` (ou ``options_annotations``) active la présentation graphique
+    rythmique unifiée (empilement vertical sur pistes, barres horizontales de
+    tenue et symboles de silence). Désactivé (``--no-rythme``), le rendu
+    classique en ligne horizontale unique avec parenthèses est conservé et
+    aucun marqueur d'annotation n'est ajouté.
     """
 
     opts = (
         options_annotations
         if options_annotations is not None
-        else OptionsAnnotations(liaisons=liaisons)
+        else OptionsAnnotations(rythme=rythme)
     )
+    rythme_actif = opts.rythme
 
     attaques_completes = extraction.attaques
     if max_attaques is not None and 0 <= max_attaques < len(attaques_completes):
@@ -2350,7 +2361,7 @@ def construire_evenements(
         n for n in extraction.notes if n.grace == 0 and n.son_duree > 0
     ]
 
-    # Pré-composition des attaques (syllabe + éléments ordonnés par hauteur).
+    # Pré-composition des attaques (syllabe classique + éléments ordonnés).
     compositions_par_moment: dict[Fraction, tuple[str, list[ItemGroupe]]] = {}
     attaques_items: list[tuple[Fraction, list[ItemGroupe]]] = []
     for attaque in attaques:
@@ -2366,20 +2377,36 @@ def construire_evenements(
         compositions_par_moment[attaque.moment] = (parole, items)
         attaques_items.append((attaque.moment, items))
 
-    # Couche « liaisons » : calcul des intervalles de tenue et slots 1..4.
-    resultat_liaisons = ResultatLiaisons(liaisons=[], ignorees=0)
-    departs_liaisons: dict[Fraction, list[LiaisonTenue]] = defaultdict(list)
-    fins_liaisons: dict[Fraction, list[LiaisonTenue]] = defaultdict(list)
-    if opts.liaisons:
-        resultat_liaisons = ap.calculer_liaisons_tenue(
+    # Couche « rythme » : barres, pistes verticales et silences.
+    resultat_rythme = ResultatRythme(
+        elements=[], barres=[], silences=[], frontieres=frozenset()
+    )
+    departs_barres: dict[Fraction, list[BarreRythme]] = defaultdict(list)
+    fins_barres: dict[Fraction, list[BarreRythme]] = defaultdict(list)
+    silences_par_moment: dict[Fraction, list[SilenceRythme]] = defaultdict(list)
+    pistes_par_moment: dict[Fraction, list[int]] = {}
+    if rythme_actif:
+        resultat_rythme = ap.calculer_rythme(
             attaques_items,
+            notes_sonnantes,
             fin_effective,
-            regles.groupe_debut,
+            regles.ordre_groupe,
+            regles.silence,
             citer_parole,
         )
-        for liaison in resultat_liaisons.liaisons:
-            departs_liaisons[liaison.debut].append(liaison)
-            fins_liaisons[liaison.fin].append(liaison)
+        for barre in resultat_rythme.barres:
+            departs_barres[barre.debut].append(barre)
+            fins_barres[barre.fin].append(barre)
+        for silence in resultat_rythme.silences:
+            silences_par_moment[silence.moment].append(silence)
+        pistes_brutes: dict[Fraction, dict[int, int]] = defaultdict(dict)
+        for element in resultat_rythme.elements:
+            pistes_brutes[element.moment][element.index] = element.piste
+        for moment, items in attaques_items:
+            mapping = pistes_brutes.get(moment, {})
+            pistes_par_moment[moment] = [
+                mapping.get(index, 0) for index in range(len(items))
+            ]
 
     frontieres: set[Fraction] = {Fraction(0), fin_effective}
     for attaque in attaques:
@@ -2401,12 +2428,21 @@ def construire_evenements(
         )
         if attaque.moment < fin_son < fin_effective:
             frontieres.add(fin_son)
-    for liaison in resultat_liaisons.liaisons:
-        if Fraction(0) < liaison.fin < fin_effective:
-            frontieres.add(liaison.fin)
+    if rythme_actif:
+        for moment in resultat_rythme.frontieres:
+            if Fraction(0) <= moment <= fin_effective:
+                frontieres.add(moment)
+        for barre in resultat_rythme.barres:
+            if Fraction(0) < barre.fin < fin_effective:
+                frontieres.add(barre.fin)
 
     moments_barres = set(extraction.moments_barres)
-    couches_emises = ("liaisons",) if resultat_liaisons.liaisons else ()
+    couches_emises = (
+        ("rythme",)
+        if rythme_actif
+        and (resultat_rythme.barres or resultat_rythme.silences)
+        else ()
+    )
 
     ordonnees = sorted(frontieres)
     attaques_par_moment = {attaque.moment: attaque for attaque in attaques}
@@ -2418,16 +2454,16 @@ def construire_evenements(
             graces.get(debut, []), regles, agrements, inverser_armure
         )
         ann = AnnotationColonne()
-        for liaison in fins_liaisons.get(debut, ()):
-            sur_barre = debut in moments_barres
-            cmd_stop = ap.formater_fin_liaison(liaison.identifiant, sur_barre)
-            if sur_barre and prefixe_grace is not None:
+        for barre in fins_barres.get(debut, ()):
+            sur_barre = debut in moments_barres and prefixe_grace is not None
+            cmd_stop = ap.formater_fin_barre(barre.identifiant, sur_barre)
+            if sur_barre:
                 ann.avant_grace.append(cmd_stop)
             else:
                 ann.apres_grace.append(cmd_stop)
-        departs_col = list(departs_liaisons.get(debut, ()))
-        for liaison in departs_col:
-            ann.apres_grace.append(ap.formater_debut_liaison(liaison))
+        departs_col = list(departs_barres.get(debut, ()))
+        for barre in departs_col:
+            ann.apres_grace.append(ap.formater_debut_barre(barre))
 
         if prefixe_grace is not None and ann.avant_grace:
             prefixe_grace = ap.injecter_dans_prefixe_grace(
@@ -2440,7 +2476,18 @@ def construire_evenements(
             if prefixe_grace is not None:
                 morceaux.append(prefixe_grace)
             morceaux.extend(ann.apres_grace)
-            morceaux.append(f"\\skip {formater_duree(fin - debut)}")
+            silences_col = list(silences_par_moment.get(debut, ()))
+            if rythme_actif and silences_col and regles.silence:
+                syllabe_silence = ap.formater_silence_rythme(
+                    [silence.y_piste for silence in silences_col],
+                    regles.silence,
+                    citer_parole,
+                )
+                morceaux.append(
+                    f"{syllabe_silence}{formater_duree(fin - debut)}"
+                )
+            else:
+                morceaux.append(f"\\skip {formater_duree(fin - debut)}")
             evenements.append(
                 Evenement(
                     debut=debut,
@@ -2449,12 +2496,17 @@ def construire_evenements(
                     est_attaque=False,
                     annotations=ann,
                     couches_annotations=couches_emises,
-                    liaisons_debut=departs_col,
+                    silences=silences_col if rythme_actif else [],
                 )
             )
             continue
 
-        parole, items = compositions_par_moment[debut]
+        parole_classique, items = compositions_par_moment[debut]
+        pistes = pistes_par_moment.get(debut, [0] * len(items))
+        if rythme_actif:
+            parole = ap.formater_attaque_rythme(items, pistes, citer_parole)
+        else:
+            parole = parole_classique
         morceaux = []
         if prefixe_grace is not None:
             morceaux.append(prefixe_grace)
@@ -2471,20 +2523,16 @@ def construire_evenements(
                 items_groupe=items,
                 annotations=ann,
                 couches_annotations=couches_emises,
-                liaisons_debut=departs_col,
+                barres_debut=departs_col,
+                pistes_max=(max(pistes) + 1) if (rythme_actif and pistes) else 0,
             )
         )
 
     if evenements:
-        for liaison in fins_liaisons.get(fin_effective, ()):
-            # En fin de partition (même sur une mesure finale incomplète sans
-            # barre ``|``), la borne droite est toujours la colonne finale de
-            # commande (``NonMusicalPaperColumn``), jamais une colonne musicale
-            # fantôme après la dernière note.
+        for barre in fins_barres.get(fin_effective, ()):
             evenements[-1].annotations.fin_flux.append(
-                ap.formater_fin_liaison(liaison.identifiant, True)
+                ap.formater_fin_barre(barre.identifiant, False)
             )
-        evenements[0].liaisons_ignorees = resultat_liaisons.ignorees
 
     return evenements, fin_effective
 
@@ -3747,23 +3795,29 @@ def _notes_et_hauteurs_ornements(
     return notes_ornees, hauteurs
 
 
-def _ligne_rapport_liaisons(
-    evenements: Sequence[Evenement], liaisons: bool
-) -> str:
-    """Ligne de synthèse de la couche « liaisons » pour le rapport texte."""
+def _statistiques_rythme(
+    evenements: Sequence[Evenement],
+) -> tuple[int, int, int]:
+    """Compteurs ``(barres, pistes max, silences)`` agrégés sur des événements."""
 
-    if not liaisons:
-        return "Liaisons de tenue : désactivées"
-    total = sum(len(e.liaisons_debut) for e in evenements)
-    ignorees = sum(e.liaisons_ignorees for e in evenements)
-    if total == 0 and ignorees == 0:
-        return "Liaisons de tenue : activées (aucune)"
-    if ignorees:
-        return (
-            f"Liaisons de tenue : activées ({total} liaison(s), "
-            f"{ignorees} ignorée(s) > 4)"
-        )
-    return f"Liaisons de tenue : activées ({total} liaison(s))"
+    barres = sum(len(e.barres_debut) for e in evenements)
+    pistes = max((e.pistes_max for e in evenements), default=0)
+    silences = sum(len(e.silences) for e in evenements)
+    return barres, pistes, silences
+
+
+def _ligne_rapport_rythme(
+    evenements: Sequence[Evenement], rythme: bool
+) -> str:
+    """Ligne de synthèse de la couche « rythme » pour le rapport texte."""
+
+    if not rythme:
+        return "Indications rythmiques : désactivées"
+    barres, pistes, silences = _statistiques_rythme(evenements)
+    return (
+        f"Indications rythmiques : activées ({barres} barre(s), "
+        f"{pistes} piste(s) max, {silences} silence(s))"
+    )
 
 
 def _construire_rapport_multi(
@@ -3777,7 +3831,7 @@ def _construire_rapport_multi(
     agrements: bool,
     ornements: bool,
     inverser_armure: bool,
-    liaisons: bool = True,
+    rythme: bool = True,
 ) -> str:
     """Rapport d'un fichier multi-``\\score`` (totaux + résumé par mouvement)."""
 
@@ -3859,7 +3913,7 @@ def _construire_rapport_multi(
         + ("activée" if inverser_armure else "désactivée")
     )
     tous_evenements = [ev for _, _, evs, _ in details for ev in evs]
-    lignes.append(_ligne_rapport_liaisons(tous_evenements, liaisons))
+    lignes.append(_ligne_rapport_rythme(tous_evenements, rythme))
     lignes.append(f"Mouvements (\\score): {len(details)}")
     lignes.append(
         f"Notes (têtes)     : {sum(len(m.notes) for _, m, _, _ in details)}"
@@ -4061,7 +4115,7 @@ def construire_rapport(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
-    liaisons: bool = True,
+    rythme: bool = True,
     details_scores: (
         Sequence[tuple[str, Extraction, list[Evenement], Fraction]] | None
     ) = None,
@@ -4079,7 +4133,7 @@ def construire_rapport(
             agrements=agrements,
             ornements=ornements,
             inverser_armure=inverser_armure,
-            liaisons=liaisons,
+            rythme=rythme,
         )
 
     barres = extraction.barres
@@ -4154,7 +4208,7 @@ def construire_rapport(
         "Inversion armure  : "
         + ("activée" if inverser_armure else "désactivée")
     )
-    lignes.append(_ligne_rapport_liaisons(evenements, liaisons))
+    lignes.append(_ligne_rapport_rythme(evenements, rythme))
     lignes.append(f"Notes (têtes)     : {len(extraction.notes)}")
     lignes.append(f"Attaques          : {len(extraction.attaques)}")
     lignes.append(f"Barres |          : {len(extraction.barres)}")
@@ -4342,7 +4396,7 @@ def traiter_fichier(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
-    liaisons: bool = True,
+    rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
 ) -> ResultatExecution:
     """Pipeline complet d'une partition, sans imprimer sur stdout/stderr.
@@ -4357,9 +4411,9 @@ def traiter_fichier(
     opts_ann = (
         options_annotations
         if options_annotations is not None
-        else OptionsAnnotations(liaisons=liaisons)
+        else OptionsAnnotations(rythme=rythme)
     )
-    liaisons_effectives = opts_ann.liaisons
+    rythme_effectif = opts_ann.rythme
 
     source = Path(source)
     if sortie_path is None:
@@ -4423,7 +4477,7 @@ def traiter_fichier(
             agrements=agrements,
             ornements=ornements,
             inverser_armure=inverser_armure,
-            liaisons=liaisons_effectives,
+            rythme=rythme_effectif,
             details_scores=details if len(details) > 1 else None,
         )
         code = 1 if compilation is not None and not compilation.ok else 0
@@ -4457,7 +4511,7 @@ def executer(
     agrements: bool = False,
     ornements: bool = True,
     inverser_armure: bool = True,
-    liaisons: bool = True,
+    rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
 ) -> int:
     """Pipeline complet ; renvoie le code de sortie (0 succès, 1 compilation, 2 erreur)."""
@@ -4473,7 +4527,7 @@ def executer(
         agrements=agrements,
         ornements=ornements,
         inverser_armure=inverser_armure,
-        liaisons=liaisons,
+        rythme=rythme,
         options_annotations=options_annotations,
     )
     if resultat.rapport:
@@ -4658,10 +4712,10 @@ def main(argv: list[str] | None = None) -> int:
         help="inverser les symboles selon l'armure (défaut : activé)",
     )
     parseur.add_argument(
-        "--liaisons",
+        "--rythme",
         action=argparse.BooleanOptionalAction,
         default=True,
-        help="afficher les crochets de liaison de tenue (Tie) sur la ligne de paroles (défaut : activé)",
+        help="afficher les indications rythmiques (pistes et barres) sur la ligne de paroles (défaut : activé)",
     )
     parseur.add_argument(
         "--recursif",
@@ -4684,7 +4738,7 @@ def main(argv: list[str] | None = None) -> int:
             agrements=args.agrements,
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
-            liaisons=args.liaisons,
+            rythme=args.rythme,
         )
 
     if args.sortie is not None:
@@ -4723,7 +4777,7 @@ def main(argv: list[str] | None = None) -> int:
             agrements=args.agrements,
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
-            liaisons=args.liaisons,
+            rythme=args.rythme,
         )
         if resultat.rapport:
             print(resultat.rapport)

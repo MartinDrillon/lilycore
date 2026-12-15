@@ -9,11 +9,11 @@ Points reportés pour les prochaines itérations, par ordre de priorité.
 2. **Règle de doublons de hauteur** : la dernière définition non vide l'emporte
    et le doublon est signalé dans le rapport ; affiner cette règle si un besoin
    d'affichage différencié des enharmoniques se présente (voir aussi le point 7).
-3. **Notes tenues longues** : prolongateurs / indicateurs dédiés si l'usage
-   le réclame.
+3. **Notes tenues longues — RÉALISÉ (N1)** par la couche « rythme » : barre
+   horizontale fine grise derrière chaque note enjambant une attaque suivante.
 4. **Accords et densité** : accords à 3+ notes, groupes denses, réglage de la
-   taille de police `LyricText`, pagination 1 page vs 2 pages, éventuel
-   empilement vertical (`\markup \column`).
+   taille de police `LyricText`, pagination 1 page vs 2 pages. Empilement
+   vertical RÉALISÉ (N1) en mode `--rythme` : pas vertical 2.4 staff-spaces.
 5. **Rythmes complexes** : validation sur des partitions réelles contenant des
    triolets / sextolets croisés entre les deux mains.
 6. **Unisson chevauchant décalé** : une main ré-attaque une hauteur encore

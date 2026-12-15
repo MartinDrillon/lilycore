@@ -17,9 +17,9 @@ CLI `--lilypond`, plus de paramètre `lilypond_path`, plus de sélecteur
 `resoudre_convert_ly()` et sert à la migration automatique des partitions
 anciennes (voir « Migration automatique `convert-ly` » ci-dessous).
 
-Validé N1 : **253/253 tests**
-(`python -m pytest lilypond/tests/ -q` — 253 passed, 0 failed, 0 skipped,
-en ~306 s avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
+Validé N1 : **265/265 tests**
+(`python -m pytest lilypond/tests/ -q` — 265 passed, 0 failed, 0 skipped,
+avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
 test réel Win32
 `PostMessageW(WM_DROPFILES)` pendant `mainloop()`, l'absence de sélecteur
 multi-versions dans la GUI, la barre d'état « LilyPond 2.26.0 » /
@@ -30,9 +30,12 @@ heuristique sans `\version`, repli unique), les règles par clef
 (`ClefFa` / `ClefSol`), la tolérance d'espace avant
 l'octave (`do 4`) et la colonne `clefGlyph` de `extract_events.ly`, le
 support multi-`\score` et la synchronisation exacte des notes
-d'agrément, la couche « liaisons de tenue » (compilations réelles
-LilyPond 2.26.0 de `allemande.ly`, `prelude8.ly` et Froberger — 4
-mouvements), le repli `✕` et les symboles du `regles.txt` réel
+d'agrément, la présentation graphique rythmique « mini piano-roll »
+(couche « rythme » : compilations réelles LilyPond 2.26.0 des 5 exemples
+`allemande.ly`, `prelude2.ly`, `prelude8.ly`, `sad paven.ly` et Froberger
+— 4 mouvements — exit 0, 0 barcheck, 0 erreur Scheme, 0 glyphe manquant ;
+vérification visuelle des PNG rendus d'`allemande`, `prelude2` et
+`sad paven`), le repli `✕` et les symboles du `regles.txt` réel
 (`ré#3` = `❟`, `sol3` = `◦`, `ré#4` = `❜`), l'ordre grave→aigu des
 groupes selon le MIDI absolu quel que soit l'espace de clef, et les
 hauteurs sans symbole assumées (MIDI 33, 34, 35 et 60 en espace
@@ -41,11 +44,12 @@ générique → `✕`). Aucun échec. Reste
 l'humain : l'interaction réelle à la souris dans l'Explorateur Windows
 (double-clic sur `lilycore_gui.bat` + glisser-déposer visuel). Par défaut le
 rapport affiche « Ornements : activés (18 note(s) ornée(s)) » et
-« Liaisons de tenue : activées (N liaison(s), M ignorée(s) > 4) » ; avec
-`--no-ornements` : « Ornements : désactivés » et aucun exposant bas
-d'ornement dans le fichier généré ; avec `--no-liaisons` :
-« Liaisons de tenue : désactivées » et aucun marqueur `\lcTieStart` /
-`\lcTieStop` ni bloc Scheme d'annotations dans le fichier généré.
+« Indications rythmiques : activées (N barre(s), P piste(s) max,
+S silence(s)) » ; avec `--no-ornements` : « Ornements : désactivés » et
+aucun exposant bas d'ornement dans le fichier généré ; avec `--no-rythme` :
+« Indications rythmiques : désactivées », aucun symbole de silence ni
+marqueur `\lcBarStart` / `\lcBarStop`, et aucun bloc Scheme d'annotations
+dans le fichier généré (nettoyage idempotent à la régénération).
 
 ## Lancer l'interface graphique (usage simple)
 
@@ -70,8 +74,8 @@ Fenêtre graphique bureau 100 % bibliothèque standard Python 3.13
   d'accès » nettoyés) ;
 - tableau des partitions avec statut, cases d'options (« Inclure les
   sous-dossiers », « Ornements baroques », « Notes d'agrément »,
-  « Inverser selon l'armure » — cochée par défaut, « Liaisons de tenue
-  (crochets) » — cochée par défaut, « Compiler en PDF »,
+  « Inverser selon l'armure » — cochée par défaut, « Indications
+  rythmiques (pistes et barres) » — cochée par défaut, « Compiler en PDF »,
   « Utiliser le cache »), sélecteur du fichier de règles avec bouton
    « Ouvrir » (le seul bouton « Parcourir… » restant est celui des règles) ;
 - exécution asynchrone avec barre de progression et arrêt propre entre
@@ -133,8 +137,9 @@ console détaille : statistiques, état de l'inversion selon l'armure
 (« Inversion armure : activée/désactivée »), état des ornements
 (activés/désactivés,
 nombre de notes ornées, hauteurs auxiliaires des ornements), état des
-liaisons de tenue (« Liaisons de tenue : activées (N liaison(s), M
-ignorée(s) > 4) » / « désactivées »), hauteurs sans
+indications rythmiques (« Indications rythmiques : activées (N barre(s),
+P piste(s) max, S silence(s)) » / « désactivées », agrégée en
+multi-`\score`), hauteurs sans
 symbole, collisions de symboles,
 entrées de `regles.txt` inutilisées, cas ambigus (unissons, grâces, doublons
 de hauteur — redéfinition ou enharmoniques), localisation des événements (`_localiser`, y compris « hors
@@ -188,7 +193,7 @@ Options CLI réelles :
 | `--agrements` / `--no-agrements` | notes d'agrément affichées en petit exposant bas (`\markup { \lower #0.4 \fontsize #-3 ... }`) vs masquées (`\grace { \skip <durée> }`, synchronisation conservée) — défaut : masquées. Synchronisation exacte dans les deux modes : durée totale `-g_0` en mode masqué (jamais la somme des durées individuelles, qui double les grâces polyphoniques chevauchantes), durées exactes par écart entre décalages en mode affiché ; `\grace`/`\acciaccatura`/`\appoggiatura` devant un silence, une note liée ou dans un `\afterGrace` pris en charge |
 | `--ornements` / `--no-ornements` | applique les règles `ornement.<nom>` de `regles.txt` (voir ci-dessous) — défaut : activés |
 | `--inverser-armure` / `--no-inverser-armure` | échange, si l'armure comporte des altérations, le symbole de chaque hauteur altérée par l'armure avec celui de la hauteur naturelle/bécarre du même degré (voir « Inversion selon l'armure » ci-dessous) — défaut : activé |
-| `--liaisons` / `--no-liaisons` | crochets vectoriels des liaisons de tenue (`Tie`, `~`) dessinés directement sur la ligne `Lyrics` (voir « Annotations visuelles sur la ligne `Lyrics` » ci-dessous) — défaut : activés |
+| `--rythme` / `--no-rythme` | présentation graphique rythmique unifiée (« mini piano-roll ») sur la ligne `Lyrics` : empilement vertical des notes simultanées, barres de tenue horizontales et symboles de silence (voir « Annotations visuelles sur la ligne `Lyrics` » ci-dessous) — défaut : activé. `--no-rythme` : repli sur l'affichage classique en ligne horizontale unique avec `groupe_debut`/`groupe_fin`, sans symbole de silence ni bloc Scheme d'annotations |
 | `--no-compile` | génère le `.ly` sans compiler le PDF |
 | `--no-cache` | ignore le cache d'extraction (voir ci-dessous) |
 | `--recursif` | en mode lot sur un dossier : parcourir aussi les sous-dossiers (hors sous-dossiers cachés) |
@@ -298,8 +303,9 @@ dans « Hauteurs sans symbole » et « Entrées de `regles.txt` jamais utilisée
 
 | Clé | Valeurs | Rôle |
 |---|---|---|
-| `groupe_debut` / `groupe_fin` | ex. `(` / `)` | délimiteurs d'un accord (plus d'une hauteur à l'attaque) |
-| `ordre_groupe` | `grave_aigu` ou `aigu_grave` (fichier réel : `grave_aigu`) | ordre des symboles dans le groupe, triés sur la **hauteur MIDI absolue** quel que soit l'espace de clef d'origine (générique / `ClefFa` / `ClefSol`) — verrouillé par le test de régression `test_groupe_multi_clefs_ordre_global_grave_aigu` |
+| `groupe_debut` / `groupe_fin` | ex. `(` / `)` | délimiteurs d'un accord (plus d'une hauteur à l'attaque) en mode `--no-rythme` (affichage horizontal unique) ; **ignorés en mode `--rythme`** (empilement vertical sans parenthèses) |
+| `silence` | `⏚` dans le `regles.txt` réel | symbole de silence émis sur les colonnes sans attaque en mode `--rythme` ; valeur vide (`silence =`) pour désactiver l'émission du symbole |
+| `ordre_groupe` | `grave_aigu` ou `aigu_grave` (fichier réel : `grave_aigu`) | ordre des symboles dans l'attaque, triés sur la **hauteur MIDI absolue** quel que soit l'espace de clef d'origine (générique / `ClefFa` / `ClefSol`) — en mode `--rythme`, ordre vertical de bas en haut des pistes empilées ; verrouillé par le test de régression `test_groupe_multi_clefs_ordre_global_grave_aigu` |
 | `repli` | `✕` dans le `regles.txt` réel | rendu d'une hauteur sans symbole (paroles et rapport « Hauteurs sans symbole ») ; `{note}` = nom LilyPond, `{sci}` = nom scientifique restent des placeholders supportés s'ils figurent dans la valeur |
 
 Exemple : `la3 = é`, `fa3 = ⥣`, `fa5 = ⥥`. Ne pas éditer à la main le fichier
@@ -433,49 +439,66 @@ modifiés.
   (SHA-256 identique au 2e passage, `allemande.ly` conserve son `\new Lyrics`
   unique).
 
-## Annotations visuelles sur la ligne `Lyrics` — couche « liaisons » (validée N1, LilyPond 2.26.0)
+## Annotations visuelles sur la ligne `Lyrics` — présentation rythmique « mini piano-roll » (validée N1, LilyPond 2.26.0)
 
-Nouveau module **`annotations_paroles.py`** : socle modulaire d'annotations
-visuelles activables indépendamment sur la ligne `Lyrics` —
-`OptionsAnnotations`, `ItemGroupe`, `LiaisonTenue`, `AnnotationColonne`,
-registre `REGISTRE_COUCHES` et préambule Scheme `lc-lyric-annotations-engraver`
-encadré par `% === LILYCORE_ANNOTATIONS_DEBUT ===` /
-`% === LILYCORE_ANNOTATIONS_FIN ===` — préparé pour greffer de futures
-couches (ex. rythme).
+Le module **`annotations_paroles.py`** est le socle modulaire d'annotations
+visuelles sur la ligne `Lyrics` :
+`OptionsAnnotations`, `ItemGroupe`, `ElementRythme`, `BarreRythme`,
+`SilenceRythme`, `ResultatRythme`, registre `REGISTRE_COUCHES` et préambule
+Scheme `lc-lyric-annotations-engraver` encadré par
+`% === LILYCORE_ANNOTATIONS_DEBUT ===` /
+`% === LILYCORE_ANNOTATIONS_FIN ===`.
 
-- Couche **`liaisons`** (activée par défaut) : crochets horizontaux
-  vectoriels fins (`0.55 * line-thickness`, angles droits) tracés directement
-  sur la ligne `Lyrics`, reliant chaque note tenue par liaison (`Tie`, `~`)
-  de son point d'attaque jusqu'à son relâchement, sans masquer les attaques
-  intermédiaires, à travers les barres de mesure (`|`), les barres de reprise
-  (`:|`) et les sauts de ligne (`\break`).
-- Jusqu'à **4 emplacements dynamiques simultanés** : `1` en bas standard
-  (`h`), `2` en haut standard (`h`), `3` en bas allongé de `+2/3`
-  (`5/3 * h`), `4` en haut allongé de `+2/3` (`5/3 * h`). Au-delà de 4
-  liaisons simultanées, les liaisons excédentaires sont ignorées sans erreur
-  et comptées dans le rapport (« Liaisons de tenue : activées (N liaison(s),
-  M ignorée(s) > 4) »).
-- **Accord entier tenu** (toutes les notes de `( ... )` tenues sur la même
-  durée) : trait horizontal fin à petits retours verticaux couvrant toute la
-  largeur de l'accord, le crochet principal partant du centre horizontal de
-  ce trait. **Accord partiel tenu** : crochet calé sur le symbole exact à
-  l'intérieur de l'accord (y compris après un ornement en exposant bas),
-  grâce à `grob-interpret-markup` et `ly:grob-extent`.
-- Points d'entrée : CLI `--liaisons` / `--no-liaisons` (défaut : activés) ;
-  GUI case « Liaisons de tenue (crochets) » cochée par défaut ; API Python
-  `liaisons: bool = True` et `options_annotations: OptionsAnnotations | None
-  = None` sur `construire_evenements`, `traiter_fichier`, `executer` ;
-  `liaisons: bool = True` sur `construire_rapport`.
-- **Propreté et idempotence** : option désactivée (`--no-liaisons` ou case
-  décochée) → aucun marqueur `\lcTieStart` / `\lcTieStop` ni aucun bloc
-  Scheme/engraver injecté dans le `-lilycore.ly` ; un ancien bloc
-  d'annotations est automatiquement retiré lors d'une régénération.
-- Validation : tests unitaires et d'intégration LilyPond 2.26.0
-  dans `test_generer_paroles.py` (compilations réelles de `allemande.ly`,
-  `prelude8.ly`, Froberger 4 mouvements : zéro barcheck, zéro erreur de
-  programmation ; vérification visuelle PNG) ; suite complète validée N1 :
-  **253/253** (`python -m pytest lilypond/tests/ -q`, ~306 s, LilyPond 2.26.0
-  réel), aucun échec.
+- Couche **`rythme`** (activée par défaut) : présentation graphique rythmique
+  unifiée (« mini piano-roll ») tracée directement sur la ligne `Lyrics` :
+  - **Empilement vertical strict** de toutes les notes simultanées d'une
+    attaque (Option 2A), **sans aucune parenthèse**, dans l'ordre
+    `ordre_groupe` (`grave_aigu` de bas en haut par défaut) ; pas vertical
+    `DY_RYTHME = 2.4` staff-spaces, rendu par
+    `\markup \overlay { \raise #<y-piste> <symbole> ... }`.
+  - **Pistes dynamiques** calculées par composante connexe via un DAG
+    d'intervalles chevauchants (plus long chemin, algorithme de Kahn) :
+    zéro collision, ordre vertical grave→aigu strict.
+  - **Barre horizontale fine grise** (`\lcBarStart` / `\lcBarStop`, couche
+    Scheme de `lc-lyric-annotations-engraver`) derrière chaque note
+    enjambant au moins une attaque suivante — toutes tenues confondues
+    (liaisons `~` et durées longues ; **sans** barre sur une liaison `~`
+    sans attaque intermédiaire) ; tronquée en cas de ré-attaque d'unisson
+    sur le même symbole, démarrant après un éventuel exposant bas
+    d'ornement, et s'arrêtant juste avant la colonne d'attaque suivante ou
+    le symbole de silence de fin.
+  - **Symbole de silence** (`silence = ⏚` dans `regles.txt`) émis uniquement
+    sur les colonnes sans attaque : silence général (y compris début
+    `t = 0` et fin de partition — un seul `⏚` par intervalle continu, centré
+    sur la hauteur des barres entrantes ou piste 0) et fin de piste(s) dans
+    le vide temporel (silence partiel : `⏚` sur la piste qui se termine, ou
+    un unique `⏚` centré entre pistes contiguës terminant ensemble).
+  - **Saut de ligne `\break`** : reprise de la barre en marge gauche
+    précédée d'un rappel discret grisé (`\fontsize #-2`) du symbole
+    principal ; une barre finissant sur une barre de mesure au `\break` ne
+    déborde pas sur la ligne suivante.
+- Mode **`--no-rythme`** : repli sur l'affichage classique en ligne
+  horizontale unique avec `groupe_debut`/`groupe_fin` ; aucun symbole de
+  silence, aucun marqueur `\lcBarStart`/`\lcBarStop`, aucun bloc Scheme
+  d'annotations dans le fichier généré (nettoyage idempotent à la
+  régénération).
+- Points d'entrée : CLI `--rythme` / `--no-rythme` (défaut : activé) ;
+  GUI case « Indications rythmiques (pistes et barres) » (`rythme_var`,
+  cochée par défaut) ; API Python `rythme: bool = True` et
+  `options_annotations: OptionsAnnotations | None = None` sur
+  `construire_evenements`, `traiter_fichier`, `executer` ;
+  `rythme: bool = True` sur `construire_rapport`.
+- Rapport console : ligne `Indications rythmiques : activées (N barre(s),
+  P piste(s) max, S silence(s))` ou `Indications rythmiques : désactivées`
+  (agrégée en multi-`\score`).
+- Validation : tests unitaires et d'intégration LilyPond 2.26.0 dans
+  `test_generer_paroles.py` / `test_interface_paroles.py`, plus compilation
+  réelle des 5 exemples (`allemande`, `prelude2`, `prelude8`,
+  `sad paven`, Froberger 4 mouvements : exit 0, 0 barcheck, 0 erreur
+  Scheme, 0 glyphe manquant ; vérification visuelle des PNG rendus
+  d'`allemande`, `prelude2` et `sad paven`) ; suite complète validée N1 :
+  **265/265** (`python -m pytest lilypond/tests/ -q` — 265 passed), aucun
+  échec.
 
 ## Utiliser le résultat dans Frescobaldi
 
@@ -488,16 +511,18 @@ généré.
 
 ## Fichiers du scope
 
- - `annotations_paroles.py` : socle modulaire d'annotations visuelles sur la
-   ligne `Lyrics` (`OptionsAnnotations`, `ItemGroupe`, `LiaisonTenue`,
-   `AnnotationColonne`, registre `REGISTRE_COUCHES`, préambule Scheme
-   `lc-lyric-annotations-engraver` entre marqueurs
-   `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ; couche « liaisons » activée
-   par défaut : crochets vectoriels de tenue (jusqu'à 4 slots dynamiques,
-   `5/3 * h` pour les slots 3/4, accords entiers/partiels tenus), aucun
-   marqueur ni bloc Scheme injecté quand l'option est désactivée, ancien
-   bloc retiré à la régénération — voir « Annotations visuelles sur la ligne
-   `Lyrics` ».
+  - `annotations_paroles.py` : socle modulaire d'annotations visuelles sur la
+    ligne `Lyrics` (`OptionsAnnotations`, `ItemGroupe`, `ElementRythme`,
+    `BarreRythme`, `SilenceRythme`, `ResultatRythme`, registre
+    `REGISTRE_COUCHES`, préambule Scheme `lc-lyric-annotations-engraver`
+    entre marqueurs `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ; couche
+    « rythme » activée par défaut : mini piano-roll (empilement vertical
+    strict sans parenthèses, pas `DY_RYTHME = 2.4`, pistes par DAG de
+    composantes connexes, barres `\lcBarStart`/`\lcBarStop`, symboles de
+    silence `⏚`, rappel grisé `\fontsize #-2` après `\break`) ; en mode
+    `--no-rythme`, aucun marqueur ni bloc Scheme injecté, ancien bloc
+    retiré à la régénération — voir « Annotations visuelles sur la ligne
+    `Lyrics` ».
  - `generer_paroles.py` : outil CLI (extraction, règles, génération, compile ;
   mono-fichier et lot, `collecter_partitions`, `traiter_fichier`) + résolution
   unique de LilyPond 2.26.0+ (`BinaireLilyPond`, `resoudre_lilypond`,
@@ -518,9 +543,9 @@ généré.
    rapport multi-mouvements avec `mouvement k, mesure …`) + synchronisation
     exacte des notes d'agrément (`\grace`/`\acciaccatura`/`\appoggiatura`/
     `\afterGrace` : `-g_0` total en mode masqué, durées exactes par écart de
-    décalages en mode `--agrements`) + option `liaisons` (défaut activée ;
-    `--liaisons` / `--no-liaisons`, `options_annotations` — couche
-    « liaisons » d'`annotations_paroles.py`, voir section dédiée).
+     décalages en mode `--agrements`) + option `rythme` (défaut activé ;
+     `--rythme` / `--no-rythme`, `options_annotations` — couche
+     « rythme » d'`annotations_paroles.py`, voir section dédiée).
 - `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
   `GestionnaireDropWin32` : `WM_DROPFILES` via `SetWindowSubclass` + file
   `queue.Queue` lue par `root.after`, zéro appel `_tkinter` dans le callback
@@ -548,17 +573,20 @@ généré.
     inclus) et liaisons résolues isolément par mouvement.
   - `regles.txt` : liste chromatique `la1..do6` (52 demi-tons ; 48 symboles
     définis — `la1`/`la#1`/`si1` commentés, `do4` uniquement en
-    `ClefFa`/`ClefSol`, ces hauteurs rendent le repli `✕`) + paramètres de
-    présentation (`repli = ✕`, `ordre_groupe = grave_aigu`) + règles
+     `ClefFa`/`ClefSol`, ces hauteurs rendent le repli `✕`) + paramètres de
+     présentation (`repli = ✕`, `ordre_groupe = grave_aigu`,
+     `silence = ⏚` — symbole de silence du mode `--rythme`, vide pour
+     désactiver ; `groupe_debut = (` / `groupe_fin = )` utilisés uniquement
+     en mode `--no-rythme`) + règles
     `ornement.<nom>`
     (`ornement.trill = +1 | 0 +1 0`, `ornement.prall = +1 | 0 +1 0`,
     `ornement.mordent = 0 | -1 0`) + règles par clef optionnelles
     `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
     accepté : `do 4`).
-     - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-       253 tests `pytest` au total, validés N1 via
-       `python -m pytest lilypond/tests/ -q` (253 passed, 0 failed, en ~306 s
-       avec LilyPond 2.26.0 réel),
+      - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
+        265 tests `pytest` au total, validés N1 via
+        `python -m pytest lilypond/tests/ -q` (265 passed, 0 failed,
+        avec LilyPond 2.26.0 réel),
        incluant le test réel
       Win32 `PostMessageW(WM_DROPFILES)` pendant
      `mainloop()` (relancé 3× sans crash), les tests réels de migration
@@ -566,9 +594,9 @@ généré.
     sans `\version`, `Not smart enough to convert` non bloquant), les tests
     des règles par clef (parse `ClefFa`/`ClefSol`, espaces indépendants,
     priorité sur le générique, clef d'ut, `do 4`, colonne `clefGlyph`,
-    `\change Staff`, rapport par clef), les tests de la couche « liaisons »
-    (compilations LilyPond 2.26.0 réelles : `allemande.ly`, `prelude8.ly`,
-    Froberger 4 mouvements), le repli `✕` et les symboles du `regles.txt`
+    `\change Staff`, rapport par clef), les tests de la couche « rythme »
+    (compilations LilyPond 2.26.0 réelles des 5 exemples : `allemande.ly`, `prelude2.ly`, `prelude8.ly`,
+    `sad paven.ly`, Froberger 4 mouvements), le repli `✕` et les symboles du `regles.txt`
     réel (`❟`/`◦`/`❜`), l'ordre grave→aigu global des groupes multi-clefs
     et les hauteurs sans symbole assumées (MIDI 33, 34, 35, 60).
 - `docs/exemple/allemande.ly` + `allemande-lilycore.ly` (+ PDF) : exemple de

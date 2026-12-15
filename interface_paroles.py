@@ -444,7 +444,7 @@ class FenetreLilycore:
         self.ornements_var = tk.BooleanVar(master=root, value=True)
         self.agrements_var = tk.BooleanVar(master=root, value=False)
         self.inverser_armure_var = tk.BooleanVar(master=root, value=True)
-        self.liaisons_var = tk.BooleanVar(master=root, value=True)
+        self.rythme_var = tk.BooleanVar(master=root, value=True)
         self.compiler_var = tk.BooleanVar(master=root, value=True)
         self.cache_var = tk.BooleanVar(master=root, value=True)
         self.regles_var = tk.StringVar(
@@ -592,7 +592,7 @@ class FenetreLilycore:
             ).grid(row=1, column=colonne, sticky="w", padx=(0, 16), pady=(4, 0))
         for colonne, (texte, variable) in enumerate(
             [
-                ("Liaisons de tenue (crochets)", self.liaisons_var),
+                ("Indications rythmiques (pistes et barres)", self.rythme_var),
             ]
         ):
             ttk.Checkbutton(
@@ -1002,8 +1002,8 @@ class FenetreLilycore:
             options["inverser_armure"] = bool(
                 self.inverser_armure_var.get()
             )
-        if self._executeur_accepte_parametre("liaisons"):
-            options["liaisons"] = bool(self.liaisons_var.get())
+        if self._executeur_accepte_parametre("rythme"):
+            options["rythme"] = bool(self.rythme_var.get())
         # Les objets tkinter (Variables, widgets) ne doivent être finalisés que
         # sur le thread Tk : un ramassage de cycles déclenché par le thread de
         # travail appellerait Tcl hors thread et peut corrompre le processus.

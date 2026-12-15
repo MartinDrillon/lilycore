@@ -368,6 +368,7 @@ def test_fenetre_execution_succes(racine_tk, tmp_path: Path) -> None:
     assert options["ornements"] is False
     assert options["agrements"] is True
     assert options["use_cache"] is False
+    assert options["rythme"] is True
 
     iid = fenetre._iid_pour(fichier)
     assert fenetre.tableau.item(iid, "values")[2] == "OK"
@@ -468,8 +469,31 @@ def test_fenetre_option_regles_par_defaut(racine_tk) -> None:
     assert fenetre.regles_var.get() == str(gp.REGLE_PAR_DEFAUT)
     assert Path(fenetre.regles_var.get()).exists()
     assert fenetre.inverser_armure_var.get() is True
-    assert fenetre.liaisons_var.get() is True
+    assert fenetre.rythme_var.get() is True
+    assert not hasattr(fenetre, "liaisons_var")
     assert "LilyPond" in fenetre.statut_var.get()
+
+
+def _textes_widgets(widget) -> list[str]:
+    textes: list[str] = []
+    try:
+        texte = widget.cget("text")
+    except Exception:
+        texte = ""
+    if texte:
+        textes.append(str(texte))
+    for enfant in widget.winfo_children():
+        textes.extend(_textes_widgets(enfant))
+    return textes
+
+
+def test_fenetre_libelle_option_rythme(racine_tk) -> None:
+    fenetre = ip.FenetreLilycore(
+        racine_tk, executer_fichier=FauxExecuteur(), binaire_lilypond=None
+    )
+    textes = _textes_widgets(racine_tk)
+    assert "Indications rythmiques (pistes et barres)" in textes
+    assert "Liaisons de tenue (crochets)" not in textes
 
 
 def test_fenetre_inverser_armure_option_transmise(
@@ -499,7 +523,7 @@ def test_fenetre_inverser_armure_option_transmise(
     assert options["inverser_armure"] is False
 
 
-def test_fenetre_liaisons_option_transmise(
+def test_fenetre_rythme_option_transmise(
     racine_tk, tmp_path: Path
 ) -> None:
     fichier = _ecrire_partition(tmp_path / "a.ly")
@@ -510,20 +534,21 @@ def test_fenetre_liaisons_option_transmise(
         executer_fichier=faux,
         binaire_lilypond=None,
     )
-    assert fenetre.liaisons_var.get() is True
+    assert fenetre.rythme_var.get() is True
 
     fenetre.lancer()
     _attendre_fin(fenetre, racine_tk)
     assert faux.appels
     _, options = faux.appels[-1]
-    assert options["liaisons"] is True
+    assert options["rythme"] is True
+    assert "liaisons" not in options
 
-    fenetre.liaisons_var.set(False)
+    fenetre.rythme_var.set(False)
     fenetre.lancer()
     _attendre_fin(fenetre, racine_tk)
     assert len(faux.appels) == 2
     _, options = faux.appels[-1]
-    assert options["liaisons"] is False
+    assert options["rythme"] is False
 
 
 # ---------------------------------------------------------------------------
@@ -710,7 +735,7 @@ def test_fenetre_execution_sans_lilypond_path(racine_tk, tmp_path: Path) -> None
         "agrements",
         "ornements",
         "inverser_armure",
-        "liaisons",
+        "rythme",
     }
 
 
