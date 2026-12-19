@@ -30,6 +30,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
+from math import ceil
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -2385,6 +2386,7 @@ def construire_evenements(
     fins_barres: dict[Fraction, list[BarreRythme]] = defaultdict(list)
     silences_par_moment: dict[Fraction, list[SilenceRythme]] = defaultdict(list)
     pistes_par_moment: dict[Fraction, list[int]] = {}
+    fa_max_par_moment: dict[Fraction, int] = {}
     if rythme_actif:
         resultat_rythme = ap.calculer_rythme(
             attaques_items,
@@ -2407,6 +2409,25 @@ def construire_evenements(
             pistes_par_moment[moment] = [
                 mapping.get(index, 0) for index in range(len(items))
             ]
+            fa_max_par_moment[moment] = max(
+                (
+                    pistes_par_moment[moment][index] + 1
+                    for index, item in enumerate(items)
+                    if item.bande == "fa"
+                ),
+                default=0,
+            )
+
+    def _fa_max_silences_colonne(
+        silences_col: Sequence[SilenceRythme],
+    ) -> int:
+        m_fa = 0
+        for silence in silences_col:
+            if silence.bande == "fa":
+                m_fa = max(m_fa, ceil(silence.y_piste) + 1)
+            elif silence.bande == "mixte" and silence.max_fa is not None:
+                m_fa = max(m_fa, int(silence.max_fa) + 1)
+        return m_fa
 
     frontieres: set[Fraction] = {Fraction(0), fin_effective}
     for attaque in attaques:
@@ -2477,9 +2498,13 @@ def construire_evenements(
                 morceaux.append(prefixe_grace)
             morceaux.extend(ann.apres_grace)
             silences_col = list(silences_par_moment.get(debut, ()))
+            if rythme_actif:
+                morceaux.append(
+                    f"\\lcFaMax #{_fa_max_silences_colonne(silences_col)}"
+                )
             if rythme_actif and silences_col and regles.silence:
-                syllabe_silence = ap.formater_silence_rythme(
-                    [silence.y_piste for silence in silences_col],
+                syllabe_silence = ap.formater_silences_rythme(
+                    silences_col,
                     regles.silence,
                     citer_parole,
                 )
@@ -2511,6 +2536,8 @@ def construire_evenements(
         if prefixe_grace is not None:
             morceaux.append(prefixe_grace)
         morceaux.extend(ann.apres_grace)
+        if rythme_actif:
+            morceaux.append(f"\\lcFaMax #{fa_max_par_moment.get(debut, 0)}")
         morceaux.append(f"{parole}{formater_duree(fin - debut)}")
         evenements.append(
             Evenement(

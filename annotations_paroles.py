@@ -32,6 +32,8 @@ MARQUEUR_ANNOTATIONS_FIN = "% === LILYCORE_ANNOTATIONS_FIN ==="
 # Pas vertical entre deux pistes (staff-spaces), partagé Python/Scheme.
 DY_RYTHME = 2.4
 _DY_RYTHME_FRACTION = Fraction(12, 5)
+# Espace vertical supplémentaire à la frontière des bandes fa/sol.
+SEP_RYTHME_GAP = 1.2
 
 _RE_BLOC_ANNOTATIONS = re.compile(
     r"(?m)^"
@@ -75,6 +77,16 @@ class ItemGroupe:
     suite: str | None
     notes: tuple[Any, ...]
 
+    @property
+    def bande(self) -> str:
+        """Bande ``sol`` si au moins une note du groupe est en clef de sol."""
+
+        return (
+            "sol"
+            if any(getattr(note, "clef", "") == "sol" for note in self.notes)
+            else "fa"
+        )
+
 
 @dataclass(frozen=True)
 class ElementRythme:
@@ -91,6 +103,7 @@ class ElementRythme:
     porte_barre: bool
     item_markup: str
     rappel_markup: str
+    bande: str = "fa"
 
 
 @dataclass(frozen=True)
@@ -103,6 +116,7 @@ class BarreRythme:
     fin: Fraction
     item_markup: str
     rappel_markup: str
+    bande: str = "fa"
 
 
 @dataclass(frozen=True)
@@ -110,12 +124,18 @@ class SilenceRythme:
     """Symbole de silence (``⏚``) émis sur une colonne sans attaque.
 
     ``y_piste`` peut être entier (piste elle-même) ou demi-entier (centrage
-    entre deux pistes contiguës).
+    entre deux pistes contiguës) dans la bande ``bande`` (``fa`` ou ``sol``).
+    Un silence général alimenté par les deux bandes porte ``bande == "mixte"``
+    avec les bornes des barres entrantes dans ``min_fa``/``max_fa``/``max_sol``.
     """
 
     moment: Fraction
     y_piste: Fraction
     symbole: str
+    bande: str = "fa"
+    min_fa: Fraction | None = None
+    max_fa: Fraction | None = None
+    max_sol: Fraction | None = None
 
 
 @dataclass(frozen=True)
@@ -127,6 +147,8 @@ class ResultatRythme:
     silences: list[SilenceRythme]
     frontieres: frozenset[Fraction]
     pistes_max: int = 0
+    pistes_max_fa: int = 0
+    pistes_max_sol: int = 0
 
 
 @dataclass
@@ -217,28 +239,47 @@ def formater_attaque_rythme(
     items: Sequence[ItemGroupe],
     pistes: Sequence[int],
     citer_parole: Callable[[str], str],
+    bandes: Sequence[str] | None = None,
 ) -> str:
     """Syllabe ``LyricText`` d'une attaque en empilement vertical strict.
 
-    Une seule note sans ornement sur la piste ``0`` reste une chaîne simple
-    citée. Sinon, un ``\\markup \\overlay { ... }`` place chaque item à sa
-    piste ``\\raise #(piste * dy)`` ; ``\\overlay`` aligne tous les items sur
-    le bord gauche ``X = 0`` de la boîte ``LyricText``.
+    Une seule note fa sans ornement sur la piste ``0`` reste une chaîne simple
+    citée. Sinon, un ``\\markup \\overlay { ... }`` empile chaque item sur le
+    bord gauche ``X = 0`` : les items fa utilisent ``\\raise #...`` (base fixe),
+    les items sol passent par ``\\lcBand`` afin que LilyPond applique le
+    décalage de bande propre au système.
     """
 
     if not items:
         return '""'
-    if len(items) == 1 and pistes and pistes[0] == 0 and items[0].suite is None:
+    if bandes is None:
+        bandes = [item.bande for item in items]
+    else:
+        bandes = list(bandes)
+        if len(bandes) != len(items):
+            raise ValueError("bandes et items doivent avoir la même longueur")
+    if (
+        len(items) == 1
+        and pistes
+        and pistes[0] == 0
+        and items[0].suite is None
+        and bandes[0] == "fa"
+    ):
         return citer_parole(items[0].principal)
 
     paires = sorted(
-        zip(pistes, range(len(items)), items),
-        key=lambda trio: (trio[0], trio[1]),
+        zip(pistes, range(len(items)), items, bandes),
+        key=lambda quartet: (quartet[0], quartet[1]),
     )
     fragments: list[str] = []
-    for piste, _index, item in paires:
+    for piste, _index, item, bande in paires:
         expression = _expression_markup_item(item, citer_parole)
-        if piste > 0:
+        if bande == "sol":
+            fragments.append(
+                f'\\lcBand #"sol" #{_formater_decimal(Fraction(piste))} '
+                f"{expression}"
+            )
+        elif piste > 0:
             fragments.append(
                 f"\\raise #{formater_y_piste(piste)} {expression}"
             )
@@ -247,29 +288,96 @@ def formater_attaque_rythme(
     return "\\markup \\overlay { " + " ".join(fragments) + " }"
 
 
-def formater_silence_rythme(
-    y_pistes: Sequence[int | Fraction],
+def _assembler_silences_rythme(
+    specifications: Sequence[tuple[str, Fraction, Fraction | None, Fraction | None]],
     symbole: str,
     citer_parole: Callable[[str], str],
 ) -> str:
-    """Syllabe ``LyricText`` d'une colonne de silence (un ou plusieurs ``⏚``)."""
+    """Assemble les positions d'une colonne de silence (bandes fa/sol/mixte)."""
 
     if not symbole:
         return ""
-    positions = sorted(set(Fraction(y) for y in y_pistes))
-    if not positions:
-        positions = [Fraction(0)]
-    if len(positions) == 1 and positions[0] == 0:
+    uniques = sorted(
+        set(specifications),
+        key=lambda spec: (
+            0 if spec[0] == "fa" else 1 if spec[0] == "sol" else 2,
+            spec[1],
+            spec[2] if spec[2] is not None else Fraction(0),
+            spec[3] if spec[3] is not None else Fraction(0),
+        ),
+    )
+    if not uniques:
+        uniques = [("fa", Fraction(0), None, None)]
+    if len(uniques) == 1 and uniques[0][0] == "fa" and uniques[0][1] == 0:
         return citer_parole(symbole)
 
     fragments: list[str] = []
-    for y in positions:
+    for bande, y, min_fa, max_sol in uniques:
         cite = citer_parole(symbole)
-        if y == 0:
+        if bande == "mixte":
+            fragments.append(
+                f"\\lcSilenceBoth "
+                f"#{_formater_decimal(min_fa or Fraction(0))} "
+                f"#{_formater_decimal(max_sol or Fraction(0))} {cite}"
+            )
+        elif bande == "sol":
+            fragments.append(
+                f'\\lcBand #"sol" #{_formater_decimal(y)} {cite}'
+            )
+        elif y == 0:
             fragments.append(cite)
         else:
             fragments.append(f"\\raise #{formater_y_piste(y)} {cite}")
     return "\\markup \\overlay { " + " ".join(fragments) + " }"
+
+
+def formater_silence_rythme(
+    y_pistes: Sequence[int | Fraction],
+    symbole: str,
+    citer_parole: Callable[[str], str],
+    bandes: Sequence[str] | None = None,
+) -> str:
+    """Syllabe ``LyricText`` d'une colonne de silence fa/sol simple bande."""
+
+    if not symbole:
+        return ""
+    if bandes is None:
+        bandes = ["fa"] * len(y_pistes)
+    elif len(bandes) != len(y_pistes):
+        raise ValueError("bandes et y_pistes doivent avoir la même longueur")
+    specifications = [
+        (bande, Fraction(y), None, None)
+        for y, bande in zip(y_pistes, bandes)
+    ]
+    return _assembler_silences_rythme(specifications, symbole, citer_parole)
+
+
+def formater_silences_rythme(
+    silences: Sequence[SilenceRythme],
+    symbole: str,
+    citer_parole: Callable[[str], str],
+) -> str:
+    """Syllabe ``LyricText`` d'une colonne de ``SilenceRythme`` (toutes bandes)."""
+
+    if not symbole:
+        return ""
+    specifications: list[
+        tuple[str, Fraction, Fraction | None, Fraction | None]
+    ] = []
+    for silence in silences:
+        if (
+            silence.bande == "mixte"
+            and silence.min_fa is not None
+            and silence.max_sol is not None
+        ):
+            specifications.append(
+                ("mixte", Fraction(0), Fraction(silence.min_fa), Fraction(silence.max_sol))
+            )
+        else:
+            specifications.append(
+                (silence.bande, Fraction(silence.y_piste), None, None)
+            )
+    return _assembler_silences_rythme(specifications, symbole, citer_parole)
 
 
 def _cle_ordre_element(
@@ -436,35 +544,42 @@ def calculer_rythme(
                     porte_barre=porte_barre,
                     item_markup=_markup_item_complet(item, citer_parole),
                     rappel_markup=_markup_rappel(item, citer_parole),
+                    bande=item.bande,
                 )
             )
         elements_par_attaque.append(elements)
 
-    # Composantes connexes et allocation des pistes.
-    composantes: list[list[ElementRythme]] = []
-    courante: list[ElementRythme] = []
-    max_fin: Fraction | None = None
-    for elements in elements_par_attaque:
-        if not elements:
-            continue
-        moment = elements[0].moment
-        if max_fin is None or moment >= max_fin:
-            if courante:
-                composantes.append(courante)
-            courante = []
-            max_fin = moment
-        courante.extend(elements)
-        fins_barres = [e.fin_barre for e in elements if e.porte_barre]
-        if fins_barres:
-            max_fin = max(max_fin, max(fins_barres))
-    if courante:
-        composantes.append(courante)
+    # Composantes connexes et allocation des pistes, indépendamment par bande.
+    def _composantes_bande(bande: str) -> list[list[ElementRythme]]:
+        composantes: list[list[ElementRythme]] = []
+        courante: list[ElementRythme] = []
+        max_fin: Fraction | None = None
+        for elements in elements_par_attaque:
+            elements_bande = [e for e in elements if e.bande == bande]
+            if not elements_bande:
+                continue
+            moment = elements_bande[0].moment
+            if max_fin is None or moment >= max_fin:
+                if courante:
+                    composantes.append(courante)
+                courante = []
+                max_fin = moment
+            courante.extend(elements_bande)
+            fins_barres = [
+                e.fin_barre for e in elements_bande if e.porte_barre
+            ]
+            if fins_barres:
+                max_fin = max(max_fin, max(fins_barres))
+        if courante:
+            composantes.append(courante)
+        return composantes
 
     pistes_par_cle: dict[tuple[Fraction, int], int] = {}
-    for composante in composantes:
-        pistes = _allouer_pistes_composante(composante, ordre_groupe)
-        for element, piste in zip(composante, pistes):
-            pistes_par_cle[(element.moment, element.index)] = piste
+    for bande in ("fa", "sol"):
+        for composante in _composantes_bande(bande):
+            pistes = _allouer_pistes_composante(composante, ordre_groupe)
+            for element, piste in zip(composante, pistes):
+                pistes_par_cle[(element.moment, element.index)] = piste
 
     elements_finaux: list[ElementRythme] = []
     for elements in elements_par_attaque:
@@ -478,7 +593,7 @@ def calculer_rythme(
     elements_finaux.sort(key=lambda e: (e.moment, e.index))
 
     elements_barres = [e for e in elements_finaux if e.porte_barre]
-    elements_barres.sort(key=lambda e: (e.moment, e.piste, e.index))
+    elements_barres.sort(key=lambda e: (e.moment, e.bande, e.piste, e.index))
     barres: list[BarreRythme] = []
     for identifiant, element in enumerate(elements_barres, start=1):
         barres.append(
@@ -489,6 +604,7 @@ def calculer_rythme(
                 fin=element.fin,
                 item_markup=element.item_markup,
                 rappel_markup=element.rappel_markup,
+                bande=element.bande,
             )
         )
 
@@ -500,9 +616,9 @@ def calculer_rythme(
     # Plages sonnantes et intervalles de silence total.
     fusion = _intervalles_sonnants(notes_sonnantes, fin_effective)
     silences: list[SilenceRythme] = []
-    fins_par_piste: dict[Fraction, set[int]] = defaultdict(set)
+    fins_par_piste: dict[Fraction, set[tuple[str, int]]] = defaultdict(set)
     for barre in barres:
-        fins_par_piste[barre.fin].add(barre.piste)
+        fins_par_piste[barre.fin].add((barre.bande, barre.piste))
 
     curseur = Fraction(0)
     trous: list[tuple[Fraction, Fraction]] = []
@@ -521,18 +637,48 @@ def calculer_rythme(
         frontieres.add(debut_trou)
         if not silence:
             continue
-        pistes_fin = sorted(fins_par_piste.get(debut_trou, set()))
-        if pistes_fin:
-            y_piste = Fraction(pistes_fin[0] + pistes_fin[-1], 2)
-        else:
-            y_piste = Fraction(0)
-        silences.append(
-            SilenceRythme(
-                moment=debut_trou,
-                y_piste=y_piste,
-                symbole=silence,
+        entrees = fins_par_piste.get(debut_trou, set())
+        pistes_fa = sorted(piste for bande, piste in entrees if bande == "fa")
+        pistes_sol = sorted(piste for bande, piste in entrees if bande == "sol")
+        if pistes_fa and pistes_sol:
+            silences.append(
+                SilenceRythme(
+                    moment=debut_trou,
+                    y_piste=Fraction(0),
+                    symbole=silence,
+                    bande="mixte",
+                    min_fa=Fraction(pistes_fa[0]),
+                    max_fa=Fraction(pistes_fa[-1]),
+                    max_sol=Fraction(pistes_sol[-1]),
+                )
             )
-        )
+        elif pistes_sol:
+            silences.append(
+                SilenceRythme(
+                    moment=debut_trou,
+                    y_piste=Fraction(pistes_sol[0] + pistes_sol[-1], 2),
+                    symbole=silence,
+                    bande="sol",
+                )
+            )
+        elif pistes_fa:
+            silences.append(
+                SilenceRythme(
+                    moment=debut_trou,
+                    y_piste=Fraction(pistes_fa[0] + pistes_fa[-1], 2),
+                    symbole=silence,
+                    bande="fa",
+                )
+            )
+        else:
+            silences.append(
+                SilenceRythme(
+                    moment=debut_trou,
+                    y_piste=Fraction(0),
+                    symbole=silence,
+                    bande="fa",
+                )
+            )
 
     def sonne_apres(moment: Fraction) -> bool:
         """Vrai si au moins une note sonne immédiatement après ``moment``."""
@@ -545,8 +691,9 @@ def calculer_rythme(
         return False
 
     # Silences partiels : une ou plusieurs barres finissent pendant qu'une
-    # autre note continue de sonner, sur une colonne sans attaque.
-    for moment, pistes_set in sorted(fins_par_piste.items()):
+    # autre note continue de sonner, sur une colonne sans attaque. Les blocs
+    # contigus sont évalués indépendamment dans chaque bande.
+    for moment, paires_set in sorted(fins_par_piste.items()):
         if not (Fraction(0) < moment < fin_effective):
             continue
         if moment in moments_attaques_set:
@@ -556,38 +703,55 @@ def calculer_rythme(
         frontieres.add(moment)
         if not silence:
             continue
-        pistes = sorted(pistes_set)
-        blocs: list[tuple[int, int]] = []
-        if pistes:
-            debut_bloc = precedent = pistes[0]
-            for piste in pistes[1:]:
-                if piste == precedent + 1:
-                    precedent = piste
-                else:
-                    blocs.append((debut_bloc, precedent))
-                    debut_bloc = precedent = piste
-            blocs.append((debut_bloc, precedent))
-        for l_min, l_max in blocs:
-            silences.append(
-                SilenceRythme(
-                    moment=moment,
-                    y_piste=Fraction(l_min + l_max, 2),
-                    symbole=silence,
-                )
+        for bande in ("fa", "sol"):
+            pistes = sorted(
+                piste for bande_barre, piste in paires_set
+                if bande_barre == bande
             )
+            blocs: list[tuple[int, int]] = []
+            if pistes:
+                debut_bloc = precedent = pistes[0]
+                for piste in pistes[1:]:
+                    if piste == precedent + 1:
+                        precedent = piste
+                    else:
+                        blocs.append((debut_bloc, precedent))
+                        debut_bloc = precedent = piste
+                blocs.append((debut_bloc, precedent))
+            for l_min, l_max in blocs:
+                silences.append(
+                    SilenceRythme(
+                        moment=moment,
+                        y_piste=Fraction(l_min + l_max, 2),
+                        symbole=silence,
+                        bande=bande,
+                    )
+                )
 
-    silences.sort(key=lambda s: (s.moment, s.y_piste))
-    pistes_max = (
-        max((element.piste for element in elements_finaux), default=-1) + 1
-        if elements_finaux
-        else 0
+    silences.sort(
+        key=lambda s: (
+            s.moment,
+            0 if s.bande == "fa" else 1 if s.bande == "sol" else 2,
+            s.y_piste,
+        )
     )
+    pistes_max_fa = max(
+        (element.piste + 1 for element in elements_finaux if element.bande == "fa"),
+        default=0,
+    )
+    pistes_max_sol = max(
+        (element.piste + 1 for element in elements_finaux if element.bande == "sol"),
+        default=0,
+    )
+    pistes_max = max(pistes_max_fa, pistes_max_sol)
     return ResultatRythme(
         elements=elements_finaux,
         barres=barres,
         silences=silences,
         frontieres=frozenset(frontieres),
         pistes_max=pistes_max,
+        pistes_max_fa=pistes_max_fa,
+        pistes_max_sol=pistes_max_sol,
     )
 
 
@@ -595,7 +759,7 @@ def formater_debut_barre(barre: BarreRythme) -> str:
     """Commande ``\\lyricmode`` ouvrant une barre horizontale de tenue."""
 
     return (
-        f"\\lcBarStart #{barre.identifiant} #{barre.piste} "
+        f'\\lcBarStart #{barre.identifiant} #"{barre.bande}" #{barre.piste} '
         f"{barre.item_markup} {barre.rappel_markup}"
     )
 
@@ -706,6 +870,12 @@ _SCHEME_COUCHE_RYTHME = (
     r"""  ;; --- Couche d'annotations : indications rythmiques (mini piano-roll) ---
   ;; Pas vertical entre pistes (staff-spaces), partage Python/Scheme.
   (define lc-rhythm-dy @DY_RYTHME@)
+  ;; Espace vertical supplementaire entre les bandes fa et sol.
+  (define lc-rhythm-sep-gap @SEP_RYTHME_GAP@)
+  ;; Separatrice pointillee fine grise, sur toute la largeur du systeme.
+  (define lc-rhythm-sep-thickness-factor 0.7)
+  (define lc-rhythm-sep-dash 0.10)
+  (define lc-rhythm-sep-step 0.45)
   ;; Demi-hauteur du texte des paroles : centre vertical des barres.
   (define lc-rhythm-bar-mid-y 0.48)
   ;; Finesse de la barre : 0.8 * line-thickness.
@@ -719,6 +889,103 @@ _SCHEME_COUCHE_RYTHME = (
   (define lc-rhythm-end-lyric-gap 0.32)
   (define lc-rhythm-end-bar-gap 0.35)
   (define lc-rhythm-min-length 0.12)
+
+  ;; Registres des grobs rythmiques pour calculer m par systeme au layout.
+  (define lc-rhythm-current-fa-max 0)
+  (define lc-rhythm-lyric-fa-max '())
+  (define lc-rhythm-bar-spanners '())
+  (define lc-rhythm-system-fa-cache '())
+
+  (define (lc-rhythm-effective-fa-max fa-max)
+    ;; m = 0 garde la piste de base fa pour la separatrice et les silences.
+    (max 1 fa-max))
+
+  (define (lc-rhythm-band-y band lane fa-max)
+    (let* ((m (lc-rhythm-effective-fa-max fa-max))
+           (dy lc-rhythm-dy))
+      (if (string=? band "sol")
+          (+ (* m dy) lc-rhythm-sep-gap (* lane dy))
+          (* lane dy))))
+
+  (define (lc-rhythm-bar-pieces sp)
+    (let* ((orig (and (ly:grob? sp) (or (ly:grob-original sp) sp)))
+           (broken (and (ly:grob? orig) (ly:spanner-broken-into orig))))
+      (cond
+       ((and (pair? broken) (any ly:grob? broken))
+        (filter ly:grob? broken))
+       ((ly:grob? orig) (list orig))
+       ((ly:grob? sp) (list sp))
+       (else '()))))
+
+  (define (lc-rhythm-system-fa-max sys)
+    (if (not (ly:grob? sys))
+        0
+        (let ((cached (assq sys lc-rhythm-system-fa-cache)))
+          (if cached
+              (cdr cached)
+              (let ((m 0))
+                ;; Pistes fa des colonnes de symboles (events lcFaMax).
+                (for-each
+                 (lambda (entry)
+                   (let ((g (car entry)))
+                     (when (and (ly:grob? g)
+                                (eq? (ly:grob-system g) sys))
+                       (set! m (max m (cdr entry))))))
+                 lc-rhythm-lyric-fa-max)
+                ;; Pistes fa des barres presentes sur ce systeme, y compris
+                ;; les barres et rappels casses par un saut de ligne.
+                (for-each
+                 (lambda (sp)
+                   (when (ly:grob? sp)
+                     (let* ((details (ly:grob-property sp 'details '()))
+                            (band (or (assq-ref details 'band) "fa"))
+                            (lane (or (assq-ref details 'lane) 0)))
+                       (when (string=? band "fa")
+                         (for-each
+                          (lambda (piece)
+                            (when (and (ly:grob? piece)
+                                       (eq? (ly:grob-system piece) sys))
+                              (set! m (max m (+ lane 1)))))
+                          (lc-rhythm-bar-pieces sp))))))
+                 lc-rhythm-bar-spanners)
+                (set! lc-rhythm-system-fa-cache
+                      (acons sys m lc-rhythm-system-fa-cache))
+                m)))))
+
+  ;; Commandes de markup : placement vertical d'un symbole selon sa bande,
+  ;; la bande sol etant decalee selon le m du systeme en cours de rendu.
+  (define-markup-command (lcBand layout props band lane mkup)
+    (string? number? markup?)
+    (let* ((stil (interpret-markup layout props mkup))
+           (y (lc-rhythm-band-y band lane lc-rhythm-current-fa-max)))
+      (if (ly:stencil? stil)
+          (ly:stencil-translate stil (cons 0 y))
+          empty-stencil)))
+
+  (define-markup-command (lcSilenceBoth layout props min-fa max-sol mkup)
+    (number? number? markup?)
+    (let* ((stil (interpret-markup layout props mkup))
+           (m (lc-rhythm-effective-fa-max lc-rhythm-current-fa-max))
+           (dy lc-rhythm-dy)
+           (y-sol-base (+ (* m dy) lc-rhythm-sep-gap))
+           (y-low (* min-fa dy))
+           (y-high (+ y-sol-base (* max-sol dy)))
+           (center (/ (+ y-low y-high) 2.0))
+           (last-fa (* (- m 1) dy))
+           (y (if (and (> center last-fa) (< center y-sol-base))
+                  last-fa
+                  center)))
+      (if (ly:stencil? stil)
+          (ly:stencil-translate stil (cons 0 y))
+          empty-stencil)))
+
+  (define (lc-rhythm-lyric-stencil grob)
+    (let* ((sys (ly:grob-system grob))
+           (prev lc-rhythm-current-fa-max))
+      (set! lc-rhythm-current-fa-max (lc-rhythm-system-fa-max sys))
+      (let ((stil (ly:text-interface::print grob)))
+        (set! lc-rhythm-current-fa-max prev)
+        stil)))
 
   ;; Interprete un markup avec la police et la taille effectives d'un grob.
   (define (lc-markup-stencil lyric-grob mkup)
@@ -746,6 +1013,17 @@ _SCHEME_COUCHE_RYTHME = (
   (define (lc-rhythm-line thick x1 y1 x2 y2)
     (lc-gray-stencil (make-line-stencil thick x1 y1 x2 y2)))
 
+  ;; Trait pointille vectoriel : petits tirets gris reguliers, sans glyphes.
+  (define (lc-rhythm-dotted-line thick x1 x2 y)
+    (let loop ((x x1) (stil empty-stencil))
+      (if (> (+ x lc-rhythm-sep-dash) x2)
+          (lc-gray-stencil stil)
+          (loop (+ x lc-rhythm-sep-step)
+                (ly:stencil-add
+                 stil
+                 (make-line-stencil
+                  thick x y (+ x lc-rhythm-sep-dash) y))))))
+
   (define (lc-grob-left-x grob common-x)
     (let* ((ext (ly:grob-extent grob common-x X)))
       (if (interval-empty? ext)
@@ -761,6 +1039,7 @@ _SCHEME_COUCHE_RYTHME = (
   ;; Stencil vectoriel d'une barre horizontale fine grise + rappel apres \break.
   (define (lc-rhythm-bar-stencil grob)
     (let* ((details (ly:grob-property grob 'details '()))
+           (band (or (assq-ref details 'band) "fa"))
            (lane (or (assq-ref details 'lane) 0))
            (item-mkup (assq-ref details 'item))
            (reminder-mkup (assq-ref details 'reminder))
@@ -794,7 +1073,9 @@ _SCHEME_COUCHE_RYTHME = (
                  (layout (ly:grob-layout grob))
                  (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
                  (thick (* line-thick lc-rhythm-thickness-factor))
-                 (y-bar (+ (* lane lc-rhythm-dy) lc-rhythm-bar-mid-y))
+                 (fa-max (lc-rhythm-system-fa-max my-sys))
+                 (band-y (lc-rhythm-band-y band lane fa-max))
+                 (y-bar (+ band-y lc-rhythm-bar-mid-y))
                  (x-refs (filter ly:grob?
                                  (list grob left-bound right-bound
                                        valid-start-lyric valid-end-lyric)))
@@ -850,15 +1131,55 @@ _SCHEME_COUCHE_RYTHME = (
                       (ly:stencil-translate
                        rem-stil
                        (cons (- x-rem-abs spanner-x)
-                             (* lane lc-rhythm-dy)))
+                             band-y))
                       empty-stencil)))
             (ly:stencil-add bar-stil rem-placed)))))
+
+  ;; Stencil de la separatrices pointillee horizontale, tracee une fois par
+  ;; systeme (spanner coupe automatiquement par LilyPond aux sauts de ligne).
+  (define (lc-rhythm-separator-stencil grob)
+    (let* ((left-bound (ly:spanner-bound grob LEFT))
+           (right-bound (ly:spanner-bound grob RIGHT))
+           (my-sys (ly:grob-system grob)))
+      (if (or (not (ly:grob? left-bound)) (not (ly:grob? right-bound)))
+          empty-stencil
+          (let* ((fa-max (lc-rhythm-system-fa-max my-sys))
+                 (m (lc-rhythm-effective-fa-max fa-max))
+                 (layout (ly:grob-layout grob))
+                 (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
+                 (thick (* line-thick lc-rhythm-sep-thickness-factor))
+                 (x-refs (filter ly:grob?
+                                 (list grob left-bound right-bound)))
+                 (common-x (ly:grob-common-refpoint-of-array
+                            grob (ly:grob-list->grob-array x-refs) X))
+                 (spanner-x (ly:grob-relative-coordinate grob common-x X))
+                 (x1 (- (lc-grob-left-x left-bound common-x) spanner-x))
+                 (x2 (- (lc-grob-right-x right-bound common-x) spanner-x))
+                 (y-sep (* m lc-rhythm-dy)))
+            (lc-rhythm-dotted-line thick x1 x2 y-sep)))))
 
   ;; Fabrique de la couche « rythme » pour l'engraver Lyrics.
   (define (lc-make-rhythm-layer context)
     (let ((active-bars (make-hash-table))
           (new-bars '())
-          (step-stops '()))
+          (step-stops '())
+          (separator #f)
+          (separator-pending #f)
+          (pending-fa-max #f))
+      (define (ensure-separator! trans)
+        (when (not (ly:grob? separator))
+          (let ((sp (ly:engraver-make-spanner trans 'HorizontalBracket '())))
+            (ly:grob-set-property! sp 'outside-staff-priority #f)
+            (ly:grob-set-property! sp 'Y-offset 0)
+            (ly:grob-set-property! sp 'direction CENTER)
+            (ly:grob-set-property! sp 'bracket-flare '(0 . 0))
+            (ly:grob-set-property! sp 'thickness lc-rhythm-sep-thickness-factor)
+            (ly:grob-set-property! sp 'stencil lc-rhythm-separator-stencil)
+            (ly:grob-set-property! sp 'vertical-skylines
+                                   grob::unpure-vertical-skylines-from-stencil)
+            (ly:grob-set-property! sp 'Y-extent ly:grob::stencil-height)
+            (set! separator sp)
+            (set! separator-pending #t))))
       (define (finish-bar! trans id col lyric at-bar)
         (let ((entry (hashv-ref active-bars id #f)))
           (when entry
@@ -872,17 +1193,26 @@ _SCHEME_COUCHE_RYTHME = (
       (list
        (cons 'on-event
              (lambda (trans ev)
+               (ensure-separator! trans)
                (case (car ev)
+                 ((fa-max)
+                  (let ((m (cadr ev)))
+                    (set! pending-fa-max
+                          (if pending-fa-max
+                              (max pending-fa-max m)
+                              m))))
                  ((bar-stop)
                   (set! step-stops (cons (cdr ev) step-stops)))
                  ((bar-start)
                   (let* ((info (cdr ev))
                          (id (list-ref info 0))
-                         (lane (list-ref info 1))
-                         (item (list-ref info 2))
-                         (reminder (list-ref info 3))
+                         (band (list-ref info 1))
+                         (lane (list-ref info 2))
+                         (item (list-ref info 3))
+                         (reminder (list-ref info 4))
                          (sp (ly:engraver-make-spanner trans 'HorizontalBracket '()))
-                         (det (list (cons 'lane lane)
+                         (det (list (cons 'band band)
+                                    (cons 'lane lane)
                                     (cons 'item item)
                                     (cons 'reminder reminder)
                                     (cons 'start-lyric #f)
@@ -897,6 +1227,8 @@ _SCHEME_COUCHE_RYTHME = (
                                            grob::unpure-vertical-skylines-from-stencil)
                     (ly:grob-set-property! sp 'Y-extent ly:grob::stencil-height)
                     (ly:grob-set-property! sp 'details det)
+                    (set! lc-rhythm-bar-spanners
+                          (cons sp lc-rhythm-bar-spanners))
                     (set! new-bars (cons (cons id (cons sp det)) new-bars)))))))
        (cons 'on-timestep
              (lambda (trans mus-col cmd-col step-lyric)
@@ -926,10 +1258,26 @@ _SCHEME_COUCHE_RYTHME = (
                     (ly:spanner-set-bound! sp LEFT (if (ly:grob? mus-col) mus-col cmd-col))
                     (hashv-set! active-bars id entry)))
                 (reverse new-bars))
+               ;; 3. Memoriser le maximum de pistes fa de la colonne sur la
+               ;;    syllabe courante (pour le calcul de m par systeme).
+               (when (and (ly:grob? step-lyric) pending-fa-max)
+                 (set! lc-rhythm-lyric-fa-max
+                       (acons step-lyric pending-fa-max
+                              lc-rhythm-lyric-fa-max)))
+               (set! pending-fa-max #f)
+               ;; 4. Ancrer la separatrices sur la premiere colonne musicale.
+               (when (and separator-pending
+                          (ly:grob? separator)
+                          (ly:grob? mus-col))
+                 (ly:spanner-set-bound! separator LEFT mus-col)
+                 (set! separator-pending #f))
                (set! new-bars '())
                (set! step-stops '())))
        (cons 'on-finalize
              (lambda (trans cmd-col)
+               (when (and separator (ly:grob? cmd-col))
+                 (ly:spanner-set-bound! separator RIGHT cmd-col)
+                 (ly:engraver-announce-end-grob trans separator '()))
                (when (ly:grob? cmd-col)
                  (let ((ids '()))
                    (hash-for-each (lambda (id _entry) (set! ids (cons id ids))) active-bars)
@@ -940,15 +1288,22 @@ _SCHEME_COUCHE_RYTHME = (
   (lc-register-annotation-layer! lc-make-rhythm-layer)
 
   (define lcBarStart
-    (define-music-function (id lane item reminder)
-      (integer? integer? markup? markup?)
-      (lc-emit-annotation (list 'bar-start id lane item reminder))))
+    (define-music-function (id band lane item reminder)
+      (integer? string? integer? markup? markup?)
+      (lc-emit-annotation (list 'bar-start id band lane item reminder))))
 
   (define lcBarStop
     (define-music-function (id at-bar)
       (integer? boolean?)
-      (lc-emit-annotation (list 'bar-stop id at-bar))))"""
-).replace("@DY_RYTHME@", str(DY_RYTHME))
+      (lc-emit-annotation (list 'bar-stop id at-bar))))
+
+  (define lcFaMax
+    (define-music-function (m)
+      (integer?)
+      (lc-emit-annotation (list 'fa-max m))))"""
+).replace("@DY_RYTHME@", str(DY_RYTHME)).replace(
+    "@SEP_RYTHME_GAP@", str(SEP_RYTHME_GAP)
+)
 
 
 @dataclass(frozen=True)
@@ -963,7 +1318,11 @@ class CoucheAnnotation:
 REGISTRE_COUCHES: dict[str, CoucheAnnotation] = {
     "rythme": CoucheAnnotation(
         nom="rythme",
-        detecteur=lambda texte: "\\lcBarStart" in texte or "\\lcBarStop" in texte,
+        detecteur=lambda texte: (
+            "\\lcBarStart" in texte
+            or "\\lcBarStop" in texte
+            or "\\lcFaMax" in texte
+        ),
         code_scheme=_SCHEME_COUCHE_RYTHME,
     ),
 }
@@ -1012,6 +1371,7 @@ def construire_preambule_annotations(couches: Sequence[str]) -> str:
         "  \\context {\n"
         "    \\Lyrics\n"
         "    \\consists #lc-lyric-annotations-engraver\n"
+        "    \\override LyricText.stencil = #lc-rhythm-lyric-stencil\n"
         "  }\n"
         "}\n"
         f"{MARQUEUR_ANNOTATIONS_FIN}\n"

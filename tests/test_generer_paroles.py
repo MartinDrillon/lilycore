@@ -5,6 +5,8 @@ Exécution : ``pytest lilypond/tests/test_generer_paroles.py``
 
 from __future__ import annotations
 
+import re
+import subprocess
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -1107,7 +1109,7 @@ def test_cas_silences_initiaux_et_medians(tmp_path: Path) -> None:
     # Les silences totaux reçoivent le symbole configurable (⏚ par défaut).
     assert '"⏚"1' in bloc
     assert '"⏚"4' in bloc
-    assert evenements[0].texte.startswith('"⏚"')
+    assert evenements[0].texte == '\\lcFaMax #1 "⏚"1'
     assert any(not e.est_attaque for e in evenements)
 
 
@@ -1200,10 +1202,10 @@ def test_cas_voix_multiples_mesures_et_accords(tmp_path: Path) -> None:
     assert not compilation.barcheck
     assert "|" in bloc
     # Unisson c' dédoublonné ; accords empilés verticalement sans parenthèses.
-    assert '"L"4' in bloc
+    assert '\\lcBand #"sol" #0 "L"' in bloc
     assert "\\markup \\overlay {" in bloc
     assert '"(LM)"' not in bloc
-    assert '\\raise #2.4' in bloc
+    assert '\\lcBand #"sol" #1' in bloc
     unissons = gp._unissons(
         gp.extraire_evenements(tmp_path / "voix.ly", use_cache=True)
     )
@@ -1229,7 +1231,8 @@ def test_cas_unisson_deux_mains_tenu_jusqu_a_la_plus_longue(
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
-    assert '"L"1' in bloc  # unisson dédoublonné une seule fois
+    assert bloc.count('"L"') == 1  # unisson dédoublonné une seule fois
+    assert '\\lcBand #"sol" #0 "L"' in bloc
     assert "\\skip" not in bloc  # pas de \skip avant le relâchement long
 
     regles = gp.charger_regles(_ecrire_regles_synthetiques(tmp_path))
@@ -1367,12 +1370,12 @@ def test_cas_ornements_trille_compile(tmp_path: Path) -> None:
 
     # Trille isolé c'4\trill : principal ré4 (d), suite do-ré-do (LdL).
     assert (
-        '\\markup \\overlay { \\concat { "d" '
+        '\\markup \\overlay { \\lcBand #"sol" #0 \\concat { "d" '
         '\\lower #0.4 \\fontsize #-3 "LdL" } }'
     ) in bloc
     # Accord <c'\trill e'> : empilement vertical strict, sans parenthèses.
     assert (
-        '\\markup \\overlay { "L" \\raise #2.4 '
+        '\\markup \\overlay { \\lcBand #"sol" #0 "L" \\lcBand #"sol" #1 '
         '\\concat { "F" \\lower #0.4 \\fontsize #-3 "MFM" } }'
     ) in bloc
 
@@ -1383,7 +1386,7 @@ def test_cas_ornements_trille_compile(tmp_path: Path) -> None:
     )
     paroles = [e.parole or "" for e in sans if e.est_attaque]
     assert "\\lower #0.4" not in " ".join(paroles)
-    assert '"L"' in paroles
+    assert '\\lcBand #"sol" #0 "L"' in " ".join(paroles)
 
 
 @besoin_lilypond
@@ -1517,7 +1520,7 @@ def test_cas_ornements_mordent_compile(tmp_path: Path) -> None:
 
     # do4\mordent en Do majeur : do principal, si-do en exposant bas.
     assert (
-        '\\markup \\overlay { \\concat { "L" '
+        '\\markup \\overlay { \\lcBand #"sol" #0 \\concat { "L" '
         '\\lower #0.4 \\fontsize #-3 "bL" } }'
     ) in bloc
     # do5-\mordent en Fa majeur : le si4 bécarre accidentel de la mesure, lu
@@ -3267,36 +3270,34 @@ def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
     assert compilation_brute.ok, compilation_brute.sortie
     assert not compilation_brute.barcheck
 
+    def jeton_sol(midi: int) -> str:
+        symbole = _symbole_affiche(regles, midi, "sol")
+        return (
+            f'\\lcFaMax #0 \\markup \\overlay {{ '
+            f'\\lcBand #"sol" #0 "{symbole}" }}4'
+        )
+
     # Do majeur : aucune altération, identique dans les deux modes.
     # La portée est en clef de sol : do4 suit la règle ClefSol du fichier réel.
-    do_majeur = (
-        f'"{_symbole_affiche(regles, 60, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 62, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 64, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 65, "sol")}"4'
-    )
+    do_majeur = " ".join(jeton_sol(midi) for midi in (60, 62, 64, 65))
     assert do_majeur in bloc_inverse
     assert do_majeur in bloc_brut
 
     # Ré mineur : sib3 (58) <-> si3 (59) sous inversion.
     assert (
-        f'"{_symbole_affiche(regles, 58, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 59, "sol")}"4'
-    ) in bloc_inverse
+        f"{jeton_sol(58)} {jeton_sol(59)}" in bloc_inverse
+    )
     assert (
-        f'"{_symbole_affiche(regles, 59, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 58, "sol")}"4'
-    ) in bloc_brut
+        f"{jeton_sol(59)} {jeton_sol(58)}" in bloc_brut
+    )
 
     # Sol majeur : fa <-> fa# sous inversion.
     assert (
-        f'"{_symbole_affiche(regles, 66, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 65, "sol")}"4'
-    ) in bloc_inverse
+        f"{jeton_sol(66)} {jeton_sol(65)}" in bloc_inverse
+    )
     assert (
-        f'"{_symbole_affiche(regles, 65, "sol")}"4 '
-        f'"{_symbole_affiche(regles, 66, "sol")}"4'
-    ) in bloc_brut
+        f"{jeton_sol(65)} {jeton_sol(66)}" in bloc_brut
+    )
 
 
 SOURCE_CLI_RE_MINEUR = r"""\version "2.24.4"
@@ -3348,8 +3349,21 @@ def test_cli_inversion_armure(tmp_path: Path) -> None:
 
     texte_defaut = defaut.read_text(encoding="utf-8")
     texte_brut = brut.read_text(encoding="utf-8")
-    assert f'"{symboles[58]}"4 "{symboles[59]}"4' in texte_defaut
-    assert f'"{symboles[59]}"4 "{symboles[58]}"4' in texte_brut
+
+    def jeton_sol(symbole: str) -> str:
+        return (
+            f'\\lcFaMax #0 \\markup \\overlay {{ '
+            f'\\lcBand #"sol" #0 "{symbole}" }}4'
+        )
+
+    assert (
+        f"{jeton_sol(symboles[58])} {jeton_sol(symboles[59])}"
+        in texte_defaut
+    )
+    assert (
+        f"{jeton_sol(symboles[59])} {jeton_sol(symboles[58])}"
+        in texte_brut
+    )
 
 
 SOURCE_GRACE_RE_MINEUR = r"""\version "2.24.4"
@@ -4422,8 +4436,9 @@ def test_agrements_aftergrace(tmp_path: Path, agrements: bool) -> None:
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
     # La grâce suit la note principale de 3/4 : 2. (3/4) + \skip 4 (1/4) = 1.
-    assert '"L"2.' in bloc
-    assert bloc.index('"L"2.') < bloc.index("\\grace")
+    note_sol = '\\markup \\overlay { \\lcBand #"sol" #0 "L" }2.'
+    assert note_sol in bloc
+    assert bloc.index(note_sol) < bloc.index("\\grace")
     assert valeur_lilypond("2.") + valeur_lilypond("4") == Fraction(1)
     if agrements:
         assert "\\lower #0.4" in bloc
@@ -4469,6 +4484,7 @@ def _item_rythme(
     suite: str | None = None,
     voice: str = "v1",
     staff: str = "s1",
+    clef: str = "",
 ) -> gp.ItemGroupe:
     """Élément d'attaque synthétique pour la couche ``rythme``."""
 
@@ -4481,6 +4497,7 @@ def _item_rythme(
         staff=staff,
         est_liee_depart=False,
     )
+    n.clef = clef
     return gp.ItemGroupe(midi, principal, suite, (n,))
 
 
@@ -4517,6 +4534,9 @@ def test_options_annotations_et_preambule_modulaire() -> None:
     assert ap.couches_requises_pour_blocs(
         ['parolesAuto = \\lyricmode { \\lcBarStop #1 ##f }']
     ) == ("rythme",)
+    assert ap.couches_requises_pour_blocs(
+        ['parolesAuto = \\lyricmode { \\lcFaMax #0 "a"4 }']
+    ) == ("rythme",)
 
     preambule = ap.construire_preambule_annotations(("rythme",))
     assert gp.MARQUEUR_ANNOTATIONS_DEBUT in preambule
@@ -4530,7 +4550,16 @@ def test_options_annotations_et_preambule_modulaire() -> None:
     assert "lc-rhythm-end-bar-gap 0.35" in preambule
     assert "lc-rhythm-min-length 0.12" in preambule
     assert "lc-rhythm-gray 0.45" in preambule
+    assert "lc-rhythm-sep-gap 1.2" in preambule
+    assert "lc-rhythm-sep-thickness-factor 0.7" in preambule
+    assert "lc-rhythm-sep-dash 0.10" in preambule
+    assert "lc-rhythm-sep-step 0.45" in preambule
     assert "lcBarStart" in preambule and "lcBarStop" in preambule
+    assert "lcFaMax" in preambule
+    assert "lcBand" in preambule and "lcSilenceBoth" in preambule
+    assert "lc-rhythm-separator-stencil" in preambule
+    assert "lc-rhythm-system-fa-max" in preambule
+    assert "LyricText.stencil = #lc-rhythm-lyric-stencil" in preambule
     assert "lcTieStart" not in preambule
     assert "lcTieStop" not in preambule
 
@@ -4589,6 +4618,187 @@ def test_formater_attaque_rythme_empilement_et_silences() -> None:
         [Fraction(0), Fraction(2)], "⏚", gp.citer_parole
     ) == '\\markup \\overlay { "⏚" \\raise #4.8 "⏚" }'
     assert ap.formater_silence_rythme([Fraction(0)], "", gp.citer_parole) == ""
+
+
+def test_bandes_fa_sol_classification_et_markup() -> None:
+    import annotations_paroles as ap
+
+    fa = _item_rythme(60, "L", Fraction(0), Fraction(1, 2), clef="fa")
+    generic_fa = _item_rythme(60, "L", Fraction(0), Fraction(1, 2), clef="")
+    sol = _item_rythme(72, "⥎", Fraction(0), Fraction(1, 2), clef="sol")
+    generic_sol = _item_rythme(60, "L", Fraction(0), Fraction(1, 2), clef="sol")
+    assert (fa.bande, generic_fa.bande, sol.bande, generic_sol.bande) == (
+        "fa",
+        "fa",
+        "sol",
+        "sol",
+    )
+    # Unisson simultané mêlant les deux clefs : la bande sol l'emporte.
+    uni_fa = _item_rythme(60, "L", Fraction(0), Fraction(1, 2), clef="fa")
+    uni_sol = _item_rythme(60, "L", Fraction(0), Fraction(1, 2), clef="sol")
+    unison = gp.ItemGroupe(
+        60, "L", None, uni_fa.notes + uni_sol.notes
+    )
+    assert unison.bande == "sol"
+
+    # Une note sol seule est décalée par \lcBand (décalage système dynamique).
+    assert ap.formater_attaque_rythme([sol], [0], gp.citer_parole) == (
+        '\\markup \\overlay { \\lcBand #"sol" #0 "⥎" }'
+    )
+    # Empilement mixte : fa statique sur sa piste, sol via \lcBand.
+    sol_aigu = _item_rythme(76, "r", Fraction(0), Fraction(1, 2), clef="sol")
+    assert ap.formater_attaque_rythme(
+        [fa, sol, sol_aigu], [0, 0, 1], gp.citer_parole
+    ) == (
+        '\\markup \\overlay { "L" \\lcBand #"sol" #0 "⥎" '
+        '\\lcBand #"sol" #1 "r" }'
+    )
+    assert ap.formater_attaque_rythme(
+        [fa], [1], gp.citer_parole
+    ) == '\\markup \\overlay { \\raise #2.4 "L" }'
+
+    # Silences par bande et silence mixte (centrage dynamique dans l'intervalle).
+    assert ap.formater_silence_rythme(
+        [Fraction(0)], "⏚", gp.citer_parole, bandes=["sol"]
+    ) == '\\markup \\overlay { \\lcBand #"sol" #0 "⏚" }'
+    assert ap.formater_silence_rythme(
+        [Fraction(1, 2)], "⏚", gp.citer_parole, bandes=["sol"]
+    ) == '\\markup \\overlay { \\lcBand #"sol" #0.5 "⏚" }'
+    silence_sol = gp.SilenceRythme(
+        Fraction(1), Fraction(1, 2), "⏚", bande="sol"
+    )
+    assert ap.formater_silences_rythme(
+        [silence_sol], "⏚", gp.citer_parole
+    ) == '\\markup \\overlay { \\lcBand #"sol" #0.5 "⏚" }'
+    silence_mixte = gp.SilenceRythme(
+        Fraction(1),
+        Fraction(0),
+        "⏚",
+        bande="mixte",
+        min_fa=Fraction(0),
+        max_fa=Fraction(1),
+        max_sol=Fraction(2),
+    )
+    assert ap.formater_silences_rythme(
+        [silence_mixte], "⏚", gp.citer_parole
+    ) == '\\markup \\overlay { \\lcSilenceBoth #0 #2 "⏚" }'
+    assert ap.formater_silences_rythme(
+        [silence_mixte], "", gp.citer_parole
+    ) == ""
+
+    barre_sol = gp.BarreRythme(
+        7,
+        1,
+        Fraction(0),
+        Fraction(1),
+        '"⥎"',
+        '"⥎"',
+        bande="sol",
+    )
+    assert ap.formater_debut_barre(barre_sol) == (
+        '\\lcBarStart #7 #"sol" #1 "⥎" "⥎"'
+    )
+
+
+def test_calculer_rythme_pistes_independantes_et_silences_par_bande() -> None:
+    # La barre sol encore active ne contraint pas la nouvelle composante fa :
+    # les pistes repartent de 0 dans chaque bande.
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "L", Fraction(0), Fraction(1), clef="fa"),
+                _item_rythme(67, "S", Fraction(0), Fraction(2), clef="sol"),
+            ],
+        ),
+        (
+            Fraction(1, 2),
+            [_item_rythme(64, "N", Fraction(1, 2), Fraction(1, 2), clef="fa")],
+        ),
+        (
+            Fraction(1),
+            [_item_rythme(62, "M", Fraction(1), Fraction(1, 2), clef="fa")],
+        ),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(3))
+    pistes = {
+        (e.moment, e.midi): (e.bande, e.piste) for e in res.elements
+    }
+    assert pistes[(Fraction(0), 60)] == ("fa", 0)
+    assert pistes[(Fraction(1, 2), 64)] == ("fa", 1)
+    assert pistes[(Fraction(1), 62)] == ("fa", 0)
+    assert pistes[(Fraction(0), 67)] == ("sol", 0)
+    assert (res.pistes_max_fa, res.pistes_max_sol, res.pistes_max) == (2, 1, 2)
+
+    barre_fa = next(
+        b for b in res.barres if b.debut == 0 and b.bande == "fa"
+    )
+    barre_sol = next(b for b in res.barres if b.debut == 0 and b.bande == "sol")
+    assert (barre_fa.piste, barre_fa.fin) == (0, Fraction(1))
+    assert (barre_sol.piste, barre_sol.fin) == (0, Fraction(2))
+
+    # Silence total final alimenté uniquement par la barre sol.
+    silences_fin = [s for s in res.silences if s.moment == Fraction(2)]
+    assert len(silences_fin) == 1
+    assert silences_fin[0].bande == "sol"
+    assert silences_fin[0].y_piste == Fraction(0)
+
+
+def test_calculer_rythme_silences_partiels_et_mixtes() -> None:
+    # Silences partiels simultanés dans les deux bandes.
+    attaques = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "L", Fraction(0), Fraction(1), clef="fa"),
+                _item_rythme(67, "S", Fraction(0), Fraction(1), clef="sol"),
+                _item_rythme(72, "A", Fraction(0), Fraction(2), clef="sol"),
+            ],
+        ),
+        (
+            Fraction(1, 2),
+            [
+                _item_rythme(64, "N", Fraction(1, 2), Fraction(1, 2), clef="fa"),
+                _item_rythme(74, "B", Fraction(1, 2), Fraction(1, 2), clef="sol"),
+            ],
+        ),
+    ]
+    res = _calculer_rythme_synthetique(attaques, Fraction(2))
+    partiels = sorted(
+        (s.moment, s.bande, s.y_piste)
+        for s in res.silences
+        if s.moment == Fraction(1)
+    )
+    assert partiels == [
+        (Fraction(1), "fa", Fraction(0)),
+        (Fraction(1), "sol", Fraction(0)),
+    ]
+
+    # Silence général alimenté par des barres entrantes des deux bandes.
+    attaques_mixte = [
+        (
+            Fraction(0),
+            [
+                _item_rythme(60, "L", Fraction(0), Fraction(1), clef="fa"),
+                _item_rythme(67, "S", Fraction(0), Fraction(1), clef="sol"),
+            ],
+        ),
+        (
+            Fraction(1, 2),
+            [_item_rythme(64, "N", Fraction(1, 2), Fraction(1, 2), clef="fa")],
+        ),
+    ]
+    res_mixte = _calculer_rythme_synthetique(attaques_mixte, Fraction(3, 2))
+    silences_mixtes = [s for s in res_mixte.silences if s.moment == Fraction(1)]
+    assert len(silences_mixtes) == 1
+    silence = silences_mixtes[0]
+    assert silence.bande == "mixte"
+    assert (silence.min_fa, silence.max_fa, silence.max_sol) == (
+        Fraction(0),
+        Fraction(0),
+        Fraction(0),
+    )
+    assert silence.symbole == "⏚"
 
 
 def test_calculer_rythme_barres_condition_et_troncature_unisson() -> None:
@@ -4875,6 +5085,10 @@ def test_rythme_desactive_propre_nettoyage_et_idempotence(
     for interdit in (
         "\\lcBarStart",
         "\\lcBarStop",
+        "\\lcFaMax",
+        "lcBand",
+        "lc-rhythm-sep",
+        "lc-rhythm-lyric-stencil",
         "⏚",
         gp.MARQUEUR_ANNOTATIONS_DEBUT,
         gp.MARQUEUR_ANNOTATIONS_FIN,
@@ -4894,8 +5108,9 @@ def test_rythme_desactive_propre_nettoyage_et_idempotence(
     assert res_on.compilation is not None and res_on.compilation.ok
     assert not res_on.compilation.barcheck
     texte_on = sortie_on.read_text(encoding="utf-8")
-    assert "\\lcBarStart #1 #0" in texte_on
+    assert '\\lcBarStart #1 #"sol" #0' in texte_on
     assert "\\lcBarStop #1 ##f" in texte_on
+    assert "\\lcFaMax #0" in texte_on
     assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte_on
     assert "Indications rythmiques : activées (" in res_on.rapport
     assert "silence(s))" in res_on.rapport
@@ -5199,4 +5414,91 @@ def test_rythme_exemples_reels_compilent(
     assert "parolesAuto" in texte
     assert gp.MARQUEUR_ANNOTATIONS_DEBUT in texte
     assert "lcBarStart" in texte
+
+
+@besoin_lilypond
+def test_rythme_separatrice_par_systeme_et_break_svg(tmp_path: Path) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff = "haut" {
+      \time 4/4
+      c'1 |
+      \break
+      d'1 |
+    }
+    \new Staff = "bas" \with { \clef bass } {
+      <c, g,>1 |
+      g,1 |
+    }
+  >>
+  \layout { }
+}
+'''
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    fichier_src = tmp_path / "sep_sys.ly"
+    fichier_src.write_text(source, encoding="utf-8")
+    sortie = tmp_path / "sep_sys-lilycore.ly"
+    resultat = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie,
+        compiler=False,
+        rythme=True,
+    )
+    assert resultat.code == 0, resultat.erreur or resultat.rapport
+    texte = sortie.read_text(encoding="utf-8")
+    assert "\\lcFaMax #" in texte
+
+    binaire = gp.resoudre_lilypond()
+    base_svg = tmp_path / "sep_sys-svg"
+    processus = subprocess.run(
+        [
+            str(binaire.lilypond),
+            "-dbackend=svg",
+            "-dno-point-and-click",
+            "-o",
+            str(base_svg),
+            sortie.name,
+        ],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+    )
+    assert processus.returncode == 0, processus.stdout + processus.stderr
+    contenu_svg = (tmp_path / "sep_sys-svg.svg").read_text(encoding="utf-8")
+
+    # Chaque tiret de la séparatrice est un trait gris fin (0.7 * 0.1).
+    motifs = re.findall(
+        r'<g transform="translate\(([^)]+)\)">\s*'
+        r'<line[^>]*stroke-width="0\.0700"[^>]*'
+        r'x1="([-0-9.]+)" y1="([-0-9.]+)" x2="([-0-9.]+)" y2="([-0-9.]+)"',
+        contenu_svg,
+    )
+    assert motifs, "aucune séparatrice vectorielle détectée dans le SVG"
+    groupes: dict[tuple[str, str], list[tuple[float, float]]] = {}
+    for transform, x1, y1, x2, y2 in motifs:
+        assert y1 == y2  # trait strictement horizontal
+        assert 0.0 < float(x2) - float(x1) <= 0.1101
+        groupes.setdefault((transform, y1), []).append(
+            (float(x1), float(x2))
+        )
+    # Une seule ligne horizontale par système, coupée au \break.
+    assert len(groupes) == 2
+    ordonnees = sorted(abs(float(y)) for (_t, y) in groupes)
+    # Premier système : 2 pistes fa (m=2 -> 2 * 2.4) ; second : 1 piste (2.4).
+    assert ordonnees == pytest.approx([2.4, 4.8], abs=1e-3)
+    for segments in groupes.values():
+        segments.sort()
+        assert len(segments) >= 20
+        # Motif de points réguliers : pas constant de 0.45 staff-space.
+        pas = [
+            round(segments[i + 1][0] - segments[i][0], 3)
+            for i in range(len(segments) - 1)
+        ]
+        assert set(pas) == {0.45}
+        assert segments[0][1] - segments[0][0] == pytest.approx(0.10, abs=1e-3)
 
