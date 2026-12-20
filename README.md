@@ -57,6 +57,15 @@ marqueur `\lcBarStart` / `\lcBarStop` / `\lcFaMax` / `\lcBand` /
 Scheme d'annotations dans le fichier généré (nettoyage idempotent à la
 régénération).
 
+Validé sous **Linux** au 2026-12-20 : `python -m pytest lilypond/tests/ -q` →
+**245 passed, 24 skipped** (les skips concernent les tests Win32/GUI non
+exécutables hors Windows), génération réelle d'`allemande.ly`
+(`-lilycore.ly` + PDF + MIDI) OK avec LilyPond 2.26.0 et `convert-ly`
+résolus via `LILYPOND_BIN` ou `PATH` (le registre Frescobaldi et les
+emplacements standards sont spécifiques Windows) ; imports de
+`generer_paroles.py` / `interface_paroles.py` OK. La GUI `tkinter` n'a pas
+été testée (tkinter absent du poste de validation).
+
 ## Lancer l'interface graphique (usage simple)
 
 Double-cliquer sur **`lilycore_gui.bat`** — unique lanceur graphique : le
