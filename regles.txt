@@ -59,57 +59,62 @@ ornement.prall = +1 | 0 +1 0
 
 # ⥢ ⥒ e ⥘ ⥣   ⥥ ⥕ ⥎ ⥓ ⥤
 
-do2   = ⥒
-do#2  = 2
-ré2   = p
-ré#2  = ê
-mi2   = è
-fa2   = y
-fa#2  = 3
-sol2  = q
-sol#2 = w
-la2   = e
-la#2  = ⥢
-si2   = i
+# ERGOCORE_REGLES_BEGIN
+# Notes (règle générique ; main gauche par défaut si la note est sur les deux mains).
+ré2      = ↹
+fa2      = ⥣
+sol2     = b
+sol#2    = w
+la2      = é
+la#2     = ê
+si2      = ❟
+do3      = p
+ré3      = a
+mi3      = ⥘
+fa3      = i
+sol3     = e
+sol#3    = y
+la3      = u
+la#3     = ⥒
+si3      = .
+do4      = à
+do#4     = q
+ré4      = o
+mi4      = è
+fa4      = j
+fa#4     = m
+sol4     = ?
+sol#4    = ⥥
+la4      = ⥢
+la#4     = d
+si4      = v
+do5      = t
+do#5     = x
+ré5      = r
+mi5      = l
+fa5      = z
+fa#5     = ⥕
+sol5     = c
+la5      = g
+la#5     = ❜
 
-do3   = a
-do#3  = j
-ré3   = u
-ré#3  = ❟
-mi3   = o
-fa3   = ⥘
-fa#3  = ⥣
-sol3  = .
-sol#3 = ?
-la3   = é
-la#3  = 4
-si3   = b
-
-ClefSol do4   = ⥓
-ClefFa do4    = à
-do#4  = ↹
-ré4   = d
-ré#4  = ❜
-mi4   = h
-fa4   = c
-fa#4  = 6
-sol4  = z
-sol#4 = Ϟ
-la4   = ⥎
-la#4  = ⥤
-si4   = t
-
-do5   = s
-do#5  = g
-ré5   = n
-ré#5  = f
-mi5   = r
-fa5   = ⥕
-fa#5  = ⥥
-sol5  = v
-sol#5 = k
-la5   = l
-la#5  = ç
-si5   = m
-
-do6   = x
+# Règles par clef : ClefFa = main gauche, ClefSol = main droite.
+ClefFa fa3      = i
+ClefSol fa3      = Ϟ
+ClefFa sol3     = e
+ClefSol sol3     = ⥤
+ClefFa la3      = u
+ClefSol la3      = k
+ClefFa do4      = à
+ClefSol do4      = f
+ClefFa ré4      = o
+ClefSol ré4      = h
+ClefFa mi4      = è
+ClefSol mi4      = s
+ClefFa fa4      = j
+ClefSol fa4      = n
+ClefFa sol4     = ?
+ClefSol sol4     = ⥓
+ClefFa la4      = ⥢
+ClefSol la4      = ⥎
+# ERGOCORE_REGLES_END

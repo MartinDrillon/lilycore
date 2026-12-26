@@ -3,26 +3,27 @@
 Génère automatiquement un bloc `\lyricmode` qui remplace chaque note d'une
 partition LilyPond par le symbole court de la touche iteMX2 correspondante,
 puis compile le résultat en PDF. Prérequis : **Python 3.13** (bibliothèque
-standard seule) + **LilyPond 2.26.0+ (Guile 3.0)** — installation **unique**,
+standard seule ; `tkinterdnd2` est un extra **optionnel** pour le
+glisser-déposer sous Linux) + **LilyPond 2.26.0+ (Guile 3.0)** — installation **unique**,
 résolue automatiquement par `resoudre_lilypond()` : variable d'environnement
 optionnelle `LILYPOND_BIN` (binaire `lilypond` ou dossier, voire `bin/`), puis
 `PATH` (les versions `< 2.26` qui s'y trouvent sont ignorées au profit des
-replis), puis registre Frescobaldi
+replis), puis sous Linux `~/tools/lilypond-*/bin/lilypond` (version réelle
+sondée, la plus récente `>= 2.26` retenue), puis registre Frescobaldi
 (`HKCU\Software\frescobaldi\frescobaldi\lilypondinfo`) et emplacements
 d'installation standards Windows. Erreur explicite si aucune installation
-`>= 2.26` n'est trouvée. Aucun choix manuel multi-versions : plus d'option
+`>= 2.26` n'est trouvée. Le format généré n'est pas rétrocompatible 2.24.
+Aucun choix manuel multi-versions : plus d'option
 CLI `--lilypond`, plus de paramètre `lilypond_path`, plus de sélecteur
 **LilyPond** ni bouton « Parcourir… » dédié dans l'interface graphique.
 `convert-ly` (fourni avec l'installation 2.26.0) est résolu de pair par
 `resoudre_convert_ly()` et sert à la migration automatique des partitions
 anciennes (voir « Migration automatique `convert-ly` » ci-dessous).
 
-Validé N1 : **269/269 tests**
-(`python -m pytest lilypond/tests/ -q` — 269 passed, 0 failed, 0 skipped
-— 241 dans `test_generer_paroles.py`, 28 dans `test_interface_paroles.py`,
-avec LilyPond 2.26.0 réel résolu automatiquement), incluant le
-test réel Win32
-`PostMessageW(WM_DROPFILES)` pendant `mainloop()`, l'absence de sélecteur
+Validé N1 : **272 tests réussis, 2 ignorés** sur 274
+(`python -m pytest lilypond/tests/ -q` — 272 passed, 2 skipped
+— avec LilyPond 2.26.0 réel résolu
+automatiquement), incluant l'absence de sélecteur
 multi-versions dans la GUI, la barre d'état « LilyPond 2.26.0 » /
 « LilyPond 2.26.0 introuvable (compilation impossible) », la résolution
 `LILYPOND_BIN` / `PATH` (2.24 ignoré au profit des replis) / erreur explicite,
@@ -38,7 +39,8 @@ d'agrément, la présentation graphique rythmique « mini piano-roll »
 vérification visuelle des PNG rendus d'`allemande`, `prelude2` et
 `sad paven`, et vérification SVG de la séparation en deux bandes clef de
 fa / clef de sol avec séparatrice pointillée vectorielle continue par
-système, à ordonnée variable selon les pistes fa d'`allemande`), le repli
+système, centrée entre les encres réservées des deux bandes et contrôlée
+en coordonnées absolues avec marges positives), le repli
 `✕` et les symboles du `regles.txt` réel
 (`ré#3` = `❟`, `sol3` = `◦`, `ré#4` = `❜`), l'ordre grave→aigu des
 groupes selon le MIDI absolu quel que soit l'espace de clef, et les
@@ -68,22 +70,79 @@ emplacements standards sont spécifiques Windows) ; imports de
 
 ## Lancer l'interface graphique (usage simple)
 
-Double-cliquer sur **`lilycore_gui.bat`** — unique lanceur graphique : le
-`.bat` appelle directement `interface_paroles.py` via `pythonw` (repli
-`python`), donc sans fenêtre console au double-clic — ou y glisser-déposer
-des fichiers `.ly` / dossiers depuis l'Explorateur Windows (y compris des
-chemins avec espaces). Les chemins reçus en arguments de démarrage
+Sous **Windows**, double-cliquer sur **`lilycore_gui.bat`** — unique lanceur
+graphique Windows : le `.bat` appelle directement `interface_paroles.py` via
+`pythonw` (repli `python`), donc sans fenêtre console au double-clic — ou y
+glisser-déposer des fichiers `.ly` / dossiers depuis l'Explorateur Windows (y
+compris des chemins avec espaces). Les chemins reçus en arguments de démarrage
 (`sys.argv[1:]`) pré-remplissent la fenêtre.
 
-Fenêtre graphique bureau 100 % bibliothèque standard Python 3.13
-(`tkinter` + `ttk`, thème natif Windows) :
+Sous **Linux**, **`lilycore_gui.sh`** — unique lanceur graphique Linux :
+```
+./lilypond/lilycore_gui.sh
+./lilypond/lilycore_gui.sh "lilypond/docs/exemple/allemande.ly"
+```
+Il résout son propre dossier, vérifie `python3` et `tkinter` (message clair
+sur stderr et code de sortie non nul si l'un des deux manque), puis lance
+`python3 interface_paroles.py "$@"` en arrière-plan détaché (`nohup`, sortie
+redirigée vers `${XDG_STATE_HOME:-$HOME/.local/state}/lilycore_gui.log`, repli
+`/tmp/lilycore_gui.log`) afin que le terminal ou l'explorateur de fichiers ne
+reste pas bloqué. Les fichiers et dossiers passés en arguments (y compris les
+chemins avec espaces) pré-remplissent la fenêtre ; si le processus meurt
+quasi immédiatement (par ex. `DISPLAY` absent), le lanceur affiche un message
+d'erreur avec le chemin du journal et renvoie un code non nul (les dernières
+  lignes du journal sont affichées seulement si l'application y a écrit quelque
+  chose ; sinon le message rappelle de vérifier `DISPLAY`/`WAYLAND_DISPLAY` et
+  `python3-tk`).
+
+Validation N1 de l'interface et du lanceur Linux au 2026-12-26 :
+`.venv/bin/python -m pytest lilypond/tests/test_interface_paroles.py -q -rs`
+→ **41 passed, 2 skipped** (tests Win32 ; les tests Tk sont ignorés
+proprement sans affichage) ; `bash -n lilypond/lilycore_gui.sh` OK ;
+compilation LilyPond test de `lilypond/docs/exemple/allemande-lilycore.ly` OK ;
+repli sans `tkinterdnd2` vérifié. Le lancement sans affichage renvoie aussi un
+code de sortie **1** avec un message d'erreur cohérent. Cette validation est
+limitée à l'interface et au lanceur.
+
+**Glisser-déposer sous Linux (optionnel)** : installer le paquet tiers
+`tkinterdnd2` (`pip install tkinterdnd2` ou paquet système équivalent). Au
+démarrage, `importer_tkinterdnd2()` / `charger_module_dnd()` détectent le module
+(import injectable pour les tests) ; s'il est disponible, la racine est créée via
+`TkinterDnD.Tk()` et la fenêtre est enregistrée comme cible de dépôt
+(`drop_target_register(DND_FILES)` + `dnd_bind("<<Drop>>", …)`), les chemins
+étant découpés par `root.tk.splitlist` (espaces et accolades gérés) avant
+d'alimenter le même ajout de sources que les boutons (dossiers déposés
+acceptés, y compris le mode récursif). **Limite Wayland** : le protocole de
+glisser-déposer X11 de TkinterDnD passe par **XWayland** (sous Wayland, le
+dépôt peut donc dépendre de la session XWayland). Sans `tkinterdnd2`, aucune
+dépendance n'est requise : le glisser-déposer est désactivé et la barre d'état
+l'indique (« glisser-déposer : indisponible hors Windows sans tkinterdnd2
+(boutons et sélecteur intégré actifs) »), les boutons et le sélecteur intégré
+restant pleinement fonctionnels.
+
+Fenêtre graphique bureau Python 3.13 (`tkinter` + `ttk`, thème natif Windows ;
+bibliothèque standard hors extra optionnel `tkinterdnd2` sous Linux) :
 
 - **glisser-déposer natif Windows** : `GestionnaireDropWin32` —
   `WM_DROPFILES` via `SetWindowSubclass` / `RemoveWindowSubclass` +
   `DragAcceptFiles`, un fichier, plusieurs fichiers ou un dossier ; les
   chemins déposés transitent par un `queue.Queue` lu par `root.after`, avec
-  **zéro appel `_tkinter` dans le callback Win32** ; repli silencieux hors
-  Windows ;
+  **zéro appel `_tkinter` dans le callback Win32** ; hors Windows,
+  glisser-déposer optionnel `GestionnaireDropTkinterDnD` (voir ci-dessus) ;
+- **sélecteur intégré** (`DialogueSelection`, `Toplevel` modal, bibliothèque
+  standard) pour « Ajouter des fichiers… » et « Ajouter un dossier… » : barre
+  de chemin éditable (Entrée ou bouton « Aller »), bouton « Remonter »,
+  raccourcis « Accueil » et « Dossier courant » (cwd), liste des sous-dossiers
+  (double-clic pour entrer), fichiers `.ly` en mode fichiers avec case « Tous
+  les fichiers » pour lever le filtre, choix unique de dossier en mode
+  dossier, boutons « Choisir » / « Annuler » (Échap), sélection multiple
+  conservée en mode fichiers, mémorisation du dernier dossier validé entre
+  deux ouvertures (défaut : cwd, sinon home) ; chemins avec espaces/accents
+  gérés, entrées illisibles ignorées proprement et dossier disparu signalé
+  sans plantage. Point cosmétique connu : en mode dossier, le message d'état
+  affiche « N dossier(s), 0 fichier(s). », les fichiers n'étant pas listés
+  dans ce mode (voir `TODO.md`, point 9). La logique pure est isolée dans
+  `normaliser_chemin_saisi`, `lister_contenu_dossier` et `dossier_initial` ;
 - boutons « Ajouter des fichiers… », « Ajouter un dossier… », « Retirer »,
   « Vider », et champ chemin (guillemets Windows « Copier en tant que chemin
   d'accès » nettoyés) ;
@@ -91,11 +150,17 @@ Fenêtre graphique bureau 100 % bibliothèque standard Python 3.13
   sous-dossiers », « Ornements baroques », « Notes d'agrément »,
   « Inverser selon l'armure » — cochée par défaut, « Indications
   rythmiques (pistes et barres) » — cochée par défaut, « Compiler en PDF »,
-  « Utiliser le cache »), sélecteur du fichier de règles avec bouton
-   « Ouvrir » (le seul bouton « Parcourir… » restant est celui des règles) ;
+  « Utiliser le cache »), sélecteur du fichier de règles avec boutons
+  « Parcourir… » / « Ouvrir » ; ce sélecteur de règles conserve
+  `filedialog.askopenfilename`, hors du `DialogueSelection` intégré ;
 - exécution asynchrone avec barre de progression et arrêt propre entre
   fichiers, rapport détaillé sélectionnable par partition, boutons
   « Ouvrir le PDF » / « Ouvrir le dossier » ;
+- **journal avec position de lecture préservée** : `_afficher_texte` conserve,
+  à chaque rafraîchissement (rapport de lot ou de sélection, via
+  `_afficher_rapport_selection`), la ligne visible en haut si l'utilisateur est
+  remonté pour lire ; s'il est collé en bas (`yview()[1] >= 0.999`), le journal
+  continue de suivre la génération ;
 - barre d'état : « LilyPond 2.26.0 » (ou la version résolue) ou
   « LilyPond 2.26.0 introuvable (compilation impossible) », plus l'état du
   glisser-déposer.
@@ -379,11 +444,19 @@ règle générique ; voir « Modifier `regles.txt` » pour la syntaxe des lignes
      introuvable, inutilisable ou version `< 2.26` ;
   2. `PATH` — seules les versions `>= 2.26.0` sont retenues, une version
      ancienne (ex. 2.24.4) est ignorée au profit des replis ;
-  3. registre Frescobaldi
+  3. sous Linux, `~/tools/lilypond-*/bin/lilypond` — version réelle de chaque
+     binaire sondée, la plus récente `>= 2.26` est retenue ; son `convert-ly`
+     du même répertoire `bin/` est associé ;
+  4. registre Frescobaldi
      (`HKCU\Software\frescobaldi\frescobaldi\lilypondinfo`) et emplacements
      d'installation standards Windows (Frescobaldi, WinGet, Program Files).
   Erreur explicite si aucune installation `>= 2.26` n'est trouvée, avec le
   détail des versions trop anciennes rencontrées.
+- **Compilation manuelle sous Linux** : si `/usr/bin/lilypond` reste 2.24.4,
+  utilisez explicitement le binaire 2.26+ installé sous `~/tools` (par ex.
+  `~/tools/lilypond-2.26.0/bin/lilypond -o /tmp/prelude2
+  docs/exemple/prelude2-lilycore.ly`) ; la 2.24 refuse le format généré
+  (`vertical-skylines`).
 - **`convert-ly` associé** (`resoudre_convert_ly()`) : priorité au script
   Python embarqué (`convert-ly.py` avec le `python.exe` du même dossier), puis
   aux lanceurs natifs (`convert-ly.exe/.bat/.cmd`), puis au `convert-ly` du
@@ -469,7 +542,7 @@ Scheme `lc-lyric-annotations-engraver` encadré par
   - **Empilement vertical strict** de toutes les notes simultanées d'une
     attaque (Option 2A), **sans aucune parenthèse**, dans l'ordre
     `ordre_groupe` (`grave_aigu` de bas en haut par défaut) ; pas vertical
-    `DY_RYTHME = 2.4` staff-spaces, rendu par
+    `DY_RYTHME = 3.2` staff-spaces, rendu par
     `\markup \overlay { \raise #<y-piste> <symbole> ... }`.
   - **Pistes dynamiques** calculées par composante connexe via un DAG
     d'intervalles chevauchants (plus long chemin, algorithme de Kahn) :
@@ -482,7 +555,7 @@ Scheme `lc-lyric-annotations-engraver` encadré par
     la portée. Bande `fa` en bas, bande `sol` en haut : l'allocation DAG
     des pistes par composante connexe est calculée **indépendamment dans
     chaque bande** (les pistes repartent de 0 dans chacune) ;
-    `DY_RYTHME = 2.4` et `ordre_groupe` inchangés à l'intérieur des bandes.
+    `DY_RYTHME = 3.2` et `ordre_groupe` inchangés à l'intérieur des bandes.
   - **Séparatrice pointillée vectorielle continue par système** entre les
     deux bandes : trait horizontal pointillé fin **vectoriel** (segments
     `make-line-stencil`, pas de glyphes), gris moyen `0.45` cohérent avec
@@ -491,23 +564,29 @@ Scheme `lc-lyric-annotations-engraver` encadré par
     la largeur de chaque système, cassée aux sauts de ligne/page et
     reprise sur le système suivant (spanner `HorizontalBracket` coupé
     automatiquement par LilyPond aux sauts de ligne), à hauteur fixe par
-    système. La hauteur est calculée **après découpage des lignes** par
-    LilyPond, en Scheme : chaque colonne émet `\lcFaMax #<m>`, et
-    `lc-rhythm-system-fa-max` en déduit le nombre maximal de pistes fa
-    utilisées sur le système (`m = max(1, fa-max)` via
-    `lc-rhythm-effective-fa-max`) ; `lc-rhythm-separator-stencil` trace la
-    ligne à cette hauteur. L'espace vertical supplémentaire à la frontière
-    fa/sol (`SEP_RYTHME_GAP = 1.2` staff-space, injecté en
-    `lc-rhythm-sep-gap`) est appliqué par l'override
-    `\override LyricText.stencil = #lc-rhythm-lyric-stencil`, qui renseigne
-    `lc-rhythm-current-fa-max` par système au moment du rendu : les symboles
-    sol (`\lcBand #"sol" #<piste>`), les rappels grisés après `\break`,
-    les silences `⏚` et les barres de tenue (`\lcBarStart` porte la bande)
-    suivent le décalage de leur bande et du système. Vérification SVG :
-    segments vectoriels fins regroupés en ligne pointillée continue par
-    système, à ordonnée variable selon les pistes fa (ex. `allemande` :
-    `y = -2.4` pour les systèmes à 1 piste fa max, `y = -4.8` pour ceux à
-    2 pistes fa max).
+    système mais variable selon les pistes fa qu'il contient. Elle est
+    **centrée entre l'encre haute réservée de la piste fa la plus haute et
+    l'encre basse réservée de la piste sol la plus basse**, afin de ménager
+    une marge visible des deux côtés. Les hauteurs réservées autour des
+    symboles sont `LC_INK_ABOVE = 2.0` staff-space au-dessus et
+    `LC_INK_BELOW = 0.85` staff-space au-dessous de la ligne de base.
+    Chaque colonne émet `\lcFaMax #<m>` et `lc-rhythm-system-fa-max` déduit
+    après découpage le nombre maximal de pistes fa du système
+    (`m = max(1, fa-max)` via `lc-rhythm-effective-fa-max`) ;
+    `lc-rhythm-separator-stencil` trace la ligne à cette hauteur. L'espace
+    vertical supplémentaire à la frontière fa/sol
+    (`SEP_RYTHME_GAP = 1.4` staff-space, injecté en `lc-rhythm-sep-gap`)
+    décale la bande sol. L'override
+    `\override LyricText.stencil = #lc-rhythm-lyric-stencil` applique ce
+    décalage aux symboles sol (`\lcBand #"sol" #<piste>`), aux rappels
+    grisés après `\break`, aux silences `⏚` et aux barres de tenue
+    (`\lcBarStart` porte la bande). Avant découpage, si le système n'est pas
+    encore disponible, la hauteur est réservée à partir du nombre de pistes
+    fa mémorisé pour le symbole, avec repli sur le maximum connu : la bande
+    sol n'est donc pas rapprochée par erreur. Vérification SVG en
+    coordonnées absolues : séparatrice continue par système et marges
+    positives entre la ligne, les symboles et les portées, y compris dans
+    les cas denses.
   - **Barre horizontale fine grise** (`\lcBarStart` / `\lcBarStop`, couche
     Scheme de `lc-lyric-annotations-engraver`) derrière chaque note
     enjambant au moins une attaque suivante — toutes tenues confondues
@@ -545,19 +624,14 @@ Scheme `lc-lyric-annotations-engraver` encadré par
 - Rapport console : ligne `Indications rythmiques : activées (N barre(s),
   P piste(s) max, S silence(s))` ou `Indications rythmiques : désactivées`
   (agrégée en multi-`\score`).
-- Validation : tests unitaires et d'intégration LilyPond 2.26.0 dans
+- Validation N1 du correctif fa/sol : tests unitaires et d'intégration dans
   `test_generer_paroles.py` / `test_interface_paroles.py`
-  (`python -m pytest lilypond/tests/test_generer_paroles.py -q` —
-  **241 passed** ; `python -m pytest lilypond/tests/test_interface_paroles.py
-  -q` — **28 passed**), plus compilation réelle LilyPond 2.26.0 des 5
-  exemples `*-lilycore.ly` (`allemande`, `prelude2`, `prelude8`,
-  `sad paven`, Froberger 4 mouvements : exit 0, 0 barcheck, 0 erreur
-  Scheme, 0 glyphe manquant ; 2 avertissements cosmétiques préexistants
-  sur `prelude8` et `sad paven` ; vérification visuelle des PNG rendus
-  d'`allemande`, `prelude2` et `sad paven`, et vérification SVG des
-  séparatrices pointillées continues par système) ; suite complète
-  validée N1 : **269/269** (`python -m pytest lilypond/tests/ -q` —
-  269 passed), aucun échec.
+  (`python -m pytest lilypond/tests/test_generer_paroles.py -q` et
+  `python -m pytest lilypond/tests/ -q` —
+  **272 passed, 2 skipped**). LilyPond 2.26.0 compile le cas `m = 2` et le
+  cas dense `m = 4` avec deux notes sol ; les tests SVG en coordonnées
+  absolues détectent l'ancien chevauchement et vérifient des marges
+  positives, sans régression `\lyricmode`.
 
 ## Utiliser le résultat dans Frescobaldi
 
@@ -576,11 +650,11 @@ généré.
      `REGISTRE_COUCHES`, préambule Scheme `lc-lyric-annotations-engraver`
      entre marqueurs `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ; couche
      « rythme » activée par défaut : mini piano-roll (empilement vertical
-     strict sans parenthèses, pas `DY_RYTHME = 2.4`, pistes par DAG de
+     strict sans parenthèses, pas `DY_RYTHME = 3.2`, pistes par DAG de
      composantes connexes calculées indépendamment par bande — `fa` en
      bas, `sol` en haut —, séparatrice pointillée vectorielle continue par
      système via `\lcFaMax` / `\lcBand` / `\lcSilenceBoth` /
-     `lc-rhythm-separator-stencil` / `SEP_RYTHME_GAP = 1.2` et l'override
+     `lc-rhythm-separator-stencil` / `SEP_RYTHME_GAP = 1.4` et l'override
      `LyricText.stencil`, barres `\lcBarStart`/`\lcBarStop` portant leur
      bande, symboles de silence `⏚`, rappel grisé `\fontsize #-2` après
      `\break`) ; en mode
@@ -612,15 +686,25 @@ généré.
      « rythme » d'`annotations_paroles.py`, émission de `\lcFaMax #<m>`
      sur chaque colonne, voir section dédiée).
 - `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
-  `GestionnaireDropWin32` : `WM_DROPFILES` via `SetWindowSubclass` + file
-  `queue.Queue` lue par `root.after`, zéro appel `_tkinter` dans le callback
-  Win32) : glisser-déposer de fichiers/dossiers, mode lot, options, rapport
-  détaillé, ouverture du PDF/dossier ; barre d'état « LilyPond 2.26.0 » /
-  « introuvable (compilation impossible) » — aucun sélecteur LilyPond.
+  `GestionnaireDropWin32` sous Windows : `WM_DROPFILES` via
+  `SetWindowSubclass` + file `queue.Queue` lue par `root.after`, zéro appel
+  `_tkinter` dans le callback Win32 ; `GestionnaireDropTkinterDnD` optionnel
+  hors Windows via `tkinterdnd2`, repli sans dépendance) : sélecteur intégré
+  `DialogueSelection` (navigation, filtre `.ly`, dernier dossier mémorisé),
+  glisser-déposer de fichiers/dossiers, mode lot, options, rapport détaillé
+  avec position de lecture conservée, ouverture du PDF/dossier ; barre d'état
+  « LilyPond 2.26.0 » / « introuvable (compilation impossible) » — aucun
+  sélecteur LilyPond.
 - `lilycore_gui.bat` : unique lanceur graphique Windows (double-clic sans
   console, ou glisser-déposer de fichiers/dossiers sur l'icône, chemins avec
   espaces acceptés) : appelle `interface_paroles.py` via `pythonw`, repli
   `python`.
+- `lilycore_gui.sh` : unique lanceur graphique Linux (exécutable `chmod +x`,
+  équivalent du `.bat`) : vérifie `python3` et `tkinter`, puis lance
+  `python3 interface_paroles.py "$@"` détaché (`nohup`, journal
+  `${XDG_STATE_HOME:-$HOME/.local/state}/lilycore_gui.log` ou
+  `/tmp/lilycore_gui.log`) et transmet les fichiers/dossiers en arguments
+  (chemins avec espaces acceptés).
  - `extract_events.ly` : extracteur LilyPond des événements musicaux,
    cible exclusive LilyPond 2.26.0+ / Guile 3.0 (plus de compatibilité
    2.24 / Guile 2.2 : `ly:duration->number` renvoie un rationnel exact,
@@ -649,12 +733,9 @@ généré.
     `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
     accepté : `do 4`).
       - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-        269 tests `pytest` au total (241 + 28), validés N1 via
-        `python -m pytest lilypond/tests/ -q` (269 passed, 0 failed,
-        avec LilyPond 2.26.0 réel),
-       incluant le test réel
-      Win32 `PostMessageW(WM_DROPFILES)` pendant
-     `mainloop()` (relancé 3× sans crash), les tests réels de migration
+        274 tests `pytest` au total, dernière validation N1 via
+        `python -m pytest lilypond/tests/ -q` (272 passed, 2 skipped,
+        avec LilyPond 2.26.0 réel), incluant les tests réels de migration
     `convert-ly` (Froberger 2.16, partitions anciennes synthétiques, sources
     sans `\version`, `Not smart enough to convert` non bloquant), les tests
     des règles par clef (parse `ClefFa`/`ClefSol`, espaces indépendants,

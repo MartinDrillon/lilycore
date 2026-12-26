@@ -1,14 +1,15 @@
 %% extract_events.ly — mini-extracteur d'evenements pour generer_paroles.py
 %%
 %% Ce fichier est charge par `lilypond -dinclude-settings=...` avant la
-%% partition analysee. Il installe deux engravers Scheme :
+%% partition analysee. Il installe trois engravers Scheme :
 %%   - extract-score-engraver (contexte Score) : barres de mesure + sortie TSV
+%%   - extract-staff-engraver (contexte Staff) : index ordinal de portee
 %%   - extract-voice-engraver (contexte Voice) : tetes de note + liaisons
 %%
 %% Compatible LilyPond 2.26.0+ (Guile 3.0) exclusivement : le fichier de
 %% sortie est lu dans la variable d'environnement LILYCORE_EXTRACT_OUT
 %% (defaut : extract.tsv). La sortie TSV conserve une forme stable : la clef
-%% active est ajoutee en fin de ligne NOTE.
+%% active et l'index de portee sont ajoutes en fin de ligne NOTE.
 %%
 %% Format TSV (UTF-8, tabulations) :
 %%   VERSION <version lilypond>              (1er score seulement)
@@ -17,12 +18,16 @@
 %%   BAR     <mom> <barNum> <measureLength> <tsigNum>/<tsigDen>
 %%   NOTE    <mom> <barNum> <measurePos> <voiceId> <staffId>
 %%           <octave> <notename> <alteration> <midi> <durMom> <tied01>
-%%           <ornements> <key_alts> <clefGlyph>
+%%           <ornements> <key_alts> <clefGlyph> <staffIndex>
 %% Les ornements sont les noms d'articulation (prall, trill, mordent, turn…)
 %% separes par des virgules, attaches a la note la plus aigue du pas de temps.
 %% key_alts liste l'armure active sous la forme notename:alt (ex. 6:-1/2).
 %% clefGlyph est le glyphe de clef actif (ex. clefs.G, clefs.F, clefs.C) lu
 %% sur le contexte Staff parent ; vide si la propriete est indisponible.
+%% staffIndex (16e colonne, index 15) est l'ordinal 0, 1, 2... de la portee
+%% Staff dans l'ordre de creation syntaxique du \score courant (suit
+%% \change Staff via ly:context-find). Il permet de classer les bandes
+%% fa/sol meme quand la clef est d'ut (clefs.C) ou une portee anonyme.
 %% Tous les moments sont ecrits sous la forme main_num/main_den:grace_num/grace_den
 %% (les barres omettent la partie grace quand elle vaut 0/1).
 
@@ -32,6 +37,11 @@
 #(define extract-voice-serial 0)
 %% Compteur de \score : chaque Score finalise ajoute son bloc au meme TSV.
 #(define extract-score-index 0)
+%% Suivi par \score des contextes Staff dans leur ordre de creation.
+%% Association par identite Scheme (hashq) et jamais par ly:context-id,
+%% qui est vide pour les portees anonymes (\new Staff sans nom).
+#(define extract-staff-serial 0)
+#(define extract-staff-indices #f)
 
 #(define (extract-rational->string r)
    (format #f "~a/~a" (numerator r) (denominator r)))
@@ -135,6 +145,8 @@
    ;; voix ne doivent jamais fuir d'un mouvement au suivant.
    (set! extract-score-index (+ extract-score-index 1))
    (set! extract-voice-serial 0)
+   (set! extract-staff-serial 0)
+   (set! extract-staff-indices (make-hash-table))
    ;; vecteur : 0 notes, 1 barres, 2 tete-de-note liees (droite),
    ;;           3 dernier numero de mesure, 4 dernier moment, 5 ties,
    ;;           6 mesure en cours (measurePosition a avance dans un temps mesure).
@@ -142,6 +154,30 @@
    ;; engraver de Voice (variables de fermeture) : deux voix simultanees ne
    ;; doivent jamais melanger leurs ornements.
    (set! extract-state (vector '() '() (make-hash-table) -1 #f '() #f)))
+
+%% Attribue (ou relit) l'index ordinal d'un contexte Staff. Replie sur un
+%% enregistrement a la volee si l'engraver de Staff n'a pas encore vu ce
+%% contexte, afin de ne jamais perdre la colonne staffIndex.
+#(define (extract-register-staff! context)
+   (if (not extract-staff-indices)
+       (set! extract-staff-indices (make-hash-table)))
+   (let ((existant (hashq-ref extract-staff-indices context #f)))
+     (if existant
+         existant
+         (let ((index extract-staff-serial))
+           (set! extract-staff-serial (+ index 1))
+           (hashq-set! extract-staff-indices context index)
+           index))))
+
+#(define (extract-staff-index context)
+   (if context
+       (extract-register-staff! context)
+       0))
+
+#(define (extract-staff-engraver context)
+   (make-engraver
+    ((initialize trans)
+     (extract-register-staff! context))))
 
 #(define (extract-notes) (vector-ref extract-state 0))
 #(define (extract-bars) (vector-ref extract-state 1))
@@ -180,8 +216,9 @@
      (for-each
       (lambda (n)
         ;; n = (mom barNum measurePos voiceId staffId octave notename
-        ;;      alteration midi durMom grob ornements keyAlts clefGlyph)
-        (format port "NOTE\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a~%"
+        ;;      alteration midi durMom grob ornements keyAlts clefGlyph
+        ;;      staffIndex)
+        (format port "NOTE\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a\t~a~%"
                 (list-ref n 0)  ; mom
                 (list-ref n 1)  ; barNum
                 (list-ref n 2)  ; measurePos
@@ -195,7 +232,8 @@
                 (if (hashq-ref (extract-ties) (list-ref n 10) #f) 1 0)
                 (extract-join (extract-unique (list-ref n 11)) ",")
                 (list-ref n 12) ; keyAlts
-                (list-ref n 13))) ; clefGlyph
+                (list-ref n 13) ; clefGlyph
+                (list-ref n 14))) ; staffIndex
       (reverse (extract-notes)))
      (close-port port)
      (format (current-error-port)
@@ -339,6 +377,7 @@
                    (staff-ctx (ly:context-find context 'Staff))
                    (voice-id (ly:context-id context))
                    (staff-id (if staff-ctx (ly:context-id staff-ctx) ""))
+                   (staff-index (extract-staff-index staff-ctx))
                    (key-alts (extract-key-alts context))
                    (clef-glyph (extract-clef-glyph context)))
               (when (or (not (string? voice-id)) (= 0 (string-length voice-id)))
@@ -360,7 +399,8 @@
                                    grob
                                    '()
                                    key-alts
-                                   clef-glyph)))
+                                   clef-glyph
+                                   staff-index)))
                 (vector-set! extract-state 0 (cons record (extract-notes)))
                 (add-step-note! record))))))
        ((tie-interface engraver grob source-engraver)
@@ -369,5 +409,6 @@
 
 \layout {
   \context { \Score \consists #extract-score-engraver }
+  \context { \Staff \consists #extract-staff-engraver }
   \context { \Voice \consists #extract-voice-engraver }
 }

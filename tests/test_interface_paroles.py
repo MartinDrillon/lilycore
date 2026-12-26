@@ -11,6 +11,7 @@ jamais sonder les installations de la machine.
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 import time
 from pathlib import Path
@@ -132,7 +133,10 @@ def _attendre_fin(fenetre: "ip.FenetreLilycore", racine, limite: float = 10.0) -
 def racine_tk():
     if ip.tk is None:  # pragma: no cover - tkinter toujours présent sous Windows
         pytest.skip("tkinter indisponible")
-    root = _creer_racine()
+    try:
+        root = _creer_racine()
+    except Exception as exc:  # pas d'affichage graphique (headless)
+        pytest.skip(f"affichage Tk indisponible : {exc}")
     try:
         yield root
     finally:
@@ -673,6 +677,20 @@ def test_lanceur_unique_bat_sans_pyw() -> None:
     assert "pythonw" in contenu
 
 
+def test_lanceur_linux_sh() -> None:
+    lanceur = RACINE_LILY / "lilycore_gui.sh"
+    assert lanceur.exists()
+    assert os.access(lanceur, os.X_OK), "lilycore_gui.sh doit être exécutable"
+    assert (RACINE_LILY / "interface_paroles.py").exists()
+    contenu = lanceur.read_text(encoding="utf-8", errors="replace")
+    assert contenu.startswith("#!/usr/bin/env bash")
+    assert "interface_paroles.py" in contenu
+    assert '"$@"' in contenu
+    assert "python3" in contenu
+    assert "tkinter" in contenu
+    assert "BASH_SOURCE[0]" in contenu
+
+
 # ---------------------------------------------------------------------------
 # LilyPond 2.26.0 unique : statut, absence de sélecteur, options d'exécution
 # ---------------------------------------------------------------------------
@@ -789,3 +807,455 @@ def test_glisser_deposer_reel_pendant_mainloop(tmp_path: Path) -> None:
     assert {"une.ly", "deux.ly"} <= noms_sources
     assert dossier in fenetre.sources
     assert {"une.ly", "deux.ly", "trois.ly", "quatre.ly"} <= instantane["table"]
+
+
+# ---------------------------------------------------------------------------
+# Sélecteur intégré : logique pure de navigation/listage
+# ---------------------------------------------------------------------------
+
+
+def test_normaliser_chemin_saisi_guillemets_accents_et_relatif(tmp_path: Path) -> None:
+    dossier = tmp_path / "Dossier accentué" / "sous dossier"
+    dossier.mkdir(parents=True)
+    assert ip.normaliser_chemin_saisi("") is None
+    assert ip.normaliser_chemin_saisi("   ") is None
+    saisi = f'  "{dossier}"  '
+    assert ip.normaliser_chemin_saisi(saisi) == dossier
+    relatif = ip.normaliser_chemin_saisi("sous dossier", tmp_path / "Dossier accentué")
+    assert relatif == dossier
+    assert ip.normaliser_chemin_saisi(".", dossier) == dossier
+    assert ip.normaliser_chemin_saisi("~") == Path(os.path.expanduser("~"))
+
+    assert ip.dossier_initial(tmp_path) == tmp_path
+    assert ip.dossier_initial(tmp_path / "disparu") == Path.cwd()
+    assert ip.dossier_initial(None) == Path.cwd()
+
+
+def test_lister_contenu_dossier_filtre_tri_et_tous_fichiers(tmp_path: Path) -> None:
+    dossier = tmp_path / "Partitions été"
+    dossier.mkdir()
+    (dossier / "Zeta").mkdir()
+    (dossier / "alpha").mkdir()
+    _ecrire_partition(dossier / "bépo.ly")
+    _ecrire_partition(dossier / "Autre.LY")
+    (dossier / "notes.txt").write_text("x", encoding="utf-8")
+
+    filtre = ip.lister_contenu_dossier(dossier)
+    assert filtre.erreur is None
+    assert [p.name for p in filtre.dossiers] == ["alpha", "Zeta"]
+    assert [p.name for p in filtre.fichiers] == ["Autre.LY", "bépo.ly"]
+
+    tous = ip.lister_contenu_dossier(dossier, tous_fichiers=True)
+    assert [p.name for p in tous.fichiers] == ["Autre.LY", "bépo.ly", "notes.txt"]
+
+
+def test_lister_contenu_dossier_chemins_invalides_sans_exception(
+    tmp_path: Path,
+) -> None:
+    absent = ip.lister_contenu_dossier(tmp_path / "disparu")
+    assert absent.dossiers == () and absent.fichiers == ()
+    assert absent.erreur and "introuvable" in absent.erreur
+
+    fichier = tmp_path / "fichier.txt"
+    fichier.write_text("x", encoding="utf-8")
+    pas_dossier = ip.lister_contenu_dossier(fichier)
+    assert pas_dossier.erreur and "pas un dossier" in pas_dossier.erreur
+
+
+def test_lister_contenu_dossier_ignore_entrees_illisibles(monkeypatch, tmp_path: Path) -> None:
+    class FausseEntree:
+        def __init__(self, name: str, genre: str, erreur: OSError | None = None) -> None:
+            self.name = name
+            self.genre = genre
+            self.erreur = erreur
+
+        def is_dir(self) -> bool:
+            if self.erreur is not None:
+                raise self.erreur
+            return self.genre == "dossier"
+
+        def is_file(self) -> bool:
+            if self.erreur is not None:
+                raise self.erreur
+            return self.genre == "fichier"
+
+    class FauxScandir:
+        def __init__(self, entrees) -> None:
+            self.entrees = entrees
+
+        def __enter__(self):
+            return iter(self.entrees)
+
+        def __exit__(self, *_args) -> bool:
+            return False
+
+    monkeypatch.setattr(
+        ip.os,
+        "scandir",
+        lambda _base: FauxScandir(
+            [
+                FausseEntree("illisible", "dossier", PermissionError("refus")),
+                FausseEntree("bon", "dossier"),
+                FausseEntree("ok.ly", "fichier"),
+            ]
+        ),
+    )
+    contenu = ip.lister_contenu_dossier(tmp_path)
+    assert contenu.erreur is None
+    assert [p.name for p in contenu.dossiers] == ["bon"]
+    assert [p.name for p in contenu.fichiers] == ["ok.ly"]
+
+
+def test_lister_contenu_dossier_permission_refusee(monkeypatch, tmp_path: Path) -> None:
+    def refuser(_base):
+        raise PermissionError("accès refusé")
+
+    monkeypatch.setattr(ip.os, "scandir", refuser)
+    contenu = ip.lister_contenu_dossier(tmp_path)
+    assert contenu.dossiers == () and contenu.fichiers == ()
+    assert contenu.erreur and "illisible" in contenu.erreur
+
+
+# ---------------------------------------------------------------------------
+# Glisser-déposer TkinterDnD optionnel : détection et découpage injectables
+# ---------------------------------------------------------------------------
+
+
+def test_charger_module_dnd_injectable(monkeypatch) -> None:
+    assert ip.charger_module_dnd(lambda: None) is None
+
+    factice = object()
+    assert ip.charger_module_dnd(lambda: factice) is factice
+
+    def absent():
+        raise ImportError("tkinterdnd2 absent")
+
+    assert ip.charger_module_dnd(absent) is None
+    monkeypatch.setattr(ip, "importer_tkinterdnd2", lambda: factice)
+    assert ip.charger_module_dnd() is factice
+
+
+class _FausseZoneDnD:
+    def __init__(self) -> None:
+        self.types: list[object] = []
+        self.liens: dict[str, object] = {}
+        self.desinscriptions = 0
+        self.deliages: list[tuple[str, object]] = []
+
+    def drop_target_register(self, type_dnd) -> None:
+        self.types.append(type_dnd)
+
+    def dnd_bind(self, sequence, callback):
+        self.liens[sequence] = callback
+        return "cb1"
+
+    def drop_target_unregister(self) -> None:
+        self.desinscriptions += 1
+
+    def dnd_unbind(self, sequence, identifiant) -> None:
+        self.deliages.append((sequence, identifiant))
+
+
+class _FausseRacineDnD(_FausseZoneDnD):
+    def __init__(self, elements: list[str]) -> None:
+        super().__init__()
+        self._elements = elements
+        self.tk = type(
+            "FauxTK",
+            (),
+            {"splitlist": lambda _self, _data: list(self._elements)},
+        )()
+
+
+class _FauxModuleDnD:
+    DND_FILES = "DND_Files"
+
+
+def test_gestionnaire_dnd_tkinterdnd2_decoupe_et_relaie() -> None:
+    recus: list[list[str]] = []
+    zone = _FausseZoneDnD()
+    racine = _FausseRacineDnD(["/tmp/mon dossier/a b.ly", "/tmp/c.ly"])
+    gestionnaire = ip.GestionnaireDropTkinterDnD(
+        racine, lambda chemins: recus.append(chemins), _FauxModuleDnD, zone=zone
+    )
+    assert gestionnaire.actif, gestionnaire.erreur
+    assert zone.types == ["DND_Files"]
+    callback = zone.liens["<<Drop>>"]
+    event = type(
+        "Event", (), {"data": "{/tmp/mon dossier/a b.ly} /tmp/c.ly", "action": "copy"}
+    )()
+    assert callback(event) == "copy"  # type: ignore[operator]
+    assert recus == [["/tmp/mon dossier/a b.ly", "/tmp/c.ly"]]
+
+    gestionnaire.desactiver()
+    assert not gestionnaire.actif
+    assert zone.desinscriptions == 1
+    assert zone.deliages == [("<<Drop>>", "cb1")]
+    gestionnaire.desactiver()  # idempotent
+    assert zone.desinscriptions == 1
+
+
+def test_gestionnaire_dnd_tkinterdnd2_sans_module_ou_racine_incompatible() -> None:
+    gestionnaire = ip.GestionnaireDropTkinterDnD(object(), lambda _c: None, None)
+    assert not gestionnaire.actif
+    gestionnaire.desactiver()
+
+    incompatible = ip.GestionnaireDropTkinterDnD(
+        object(), lambda _c: None, _FauxModuleDnD
+    )
+    assert not incompatible.actif
+    assert incompatible.erreur
+    incompatible.desactiver()
+
+
+def test_fenetre_barre_etat_dnd_absent_message_libellé(racine_tk, monkeypatch) -> None:
+    monkeypatch.setattr(ip.sys, "platform", "linux")
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        executer_fichier=FauxExecuteur(),
+        binaire_lilypond=None,
+        module_dnd=None,
+    )
+    statut = fenetre.statut_var.get()
+    assert "glisser-déposer : indisponible hors Windows sans tkinterdnd2" in statut
+
+
+# ---------------------------------------------------------------------------
+# Sélecteur intégré Tk : navigation, filtre et mémorisation
+# ---------------------------------------------------------------------------
+
+
+def test_dialogue_selection_navigation_fichiers_et_dossier(
+    racine_tk, tmp_path: Path
+) -> None:
+    dossier = tmp_path / "Partitions accentuées"
+    sous = dossier / "sous dossier"
+    sous.mkdir(parents=True)
+    f1 = _ecrire_partition(dossier / "a.ly")
+    f2 = _ecrire_partition(dossier / "b.ly")
+    txt = dossier / "notes.txt"
+    txt.write_text("x", encoding="utf-8")
+
+    dlg = ip.DialogueSelection(
+        racine_tk, mode=ip.DialogueSelection.MODE_FICHIERS, dossier_depart=dossier
+    )
+    try:
+        dlg.fenetre.withdraw()
+        noms = {
+            dlg.tableau.item(iid, "values")[0]
+            for iid in dlg.tableau.get_children()
+        }
+        assert noms == {"sous dossier", "a.ly", "b.ly"}
+
+        dlg.tous_fichiers.set(True)
+        dlg._rafraichir()
+        noms = {
+            dlg.tableau.item(iid, "values")[0]
+            for iid in dlg.tableau.get_children()
+        }
+        assert "notes.txt" in noms
+        dlg.tous_fichiers.set(False)
+        dlg._rafraichir()
+
+        dlg.chemin_var.set(f'  "{sous}"  ')
+        dlg._sur_aller()
+        assert dlg.dossier_courant == sous
+        dlg._remonter()
+        assert dlg.dossier_courant == dossier
+
+        dlg.chemin_var.set(str(dossier / "disparu"))
+        dlg._sur_aller()
+        assert dlg.dossier_courant == dossier
+        assert "introuvable" in dlg.message_var.get()
+
+        dlg._aller_courant()
+        assert dlg.dossier_courant == Path.cwd()
+        dlg._aller_accueil()
+        assert dlg.dossier_courant == Path.home()
+
+        assert dlg._naviguer(dossier)
+        iids_fichiers = [
+            iid
+            for iid, chemin in dlg._elements.items()
+            if chemin in (f1, f2)
+        ]
+        dlg.tableau.selection_set(iids_fichiers)
+        dlg._valider()
+        assert set(dlg.resultat or []) == {f1, f2}
+    finally:
+        try:
+            dlg.fenetre.destroy()
+        except Exception:
+            pass
+
+    dlg_dossier = ip.DialogueSelection(
+        racine_tk, mode=ip.DialogueSelection.MODE_DOSSIER, dossier_depart=dossier
+    )
+    try:
+        dlg_dossier.fenetre.withdraw()
+        noms = {
+            dlg_dossier.tableau.item(iid, "values")[0]
+            for iid in dlg_dossier.tableau.get_children()
+        }
+        assert noms == {"sous dossier"}
+        iid_sous = next(
+            iid for iid, chemin in dlg_dossier._elements.items() if chemin == sous
+        )
+        dlg_dossier.tableau.selection_set(iid_sous)
+        dlg_dossier._valider()
+        assert dlg_dossier.resultat == [sous]
+    finally:
+        try:
+            dlg_dossier.fenetre.destroy()
+        except Exception:
+            pass
+
+    dlg_courant = ip.DialogueSelection(
+        racine_tk, mode=ip.DialogueSelection.MODE_DOSSIER, dossier_depart=dossier
+    )
+    try:
+        dlg_courant.fenetre.withdraw()
+        dlg_courant._valider()
+        assert dlg_courant.resultat == [dossier]
+    finally:
+        try:
+            dlg_courant.fenetre.destroy()
+        except Exception:
+            pass
+
+
+def test_fenetre_memorise_dernier_dossier_selectionne(
+    racine_tk, tmp_path: Path, monkeypatch
+) -> None:
+    dossier = _dossier_partitions(tmp_path, ["a.ly"])
+    sous = dossier / "sous"
+    sous.mkdir()
+    fichiers = [dossier / "a.ly"]
+    appels: list[tuple[str, Path]] = []
+
+    class FauxDialogue:
+        def __init__(self, _parent, mode, dossier_depart) -> None:
+            self.mode = mode
+            appels.append((mode, dossier_depart))
+
+        def afficher(self):
+            if self.mode == "fichiers":
+                return fichiers
+            return [sous]
+
+    monkeypatch.setattr(ip, "DialogueSelection", FauxDialogue)
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        executer_fichier=FauxExecuteur(),
+        binaire_lilypond=None,
+        module_dnd=None,
+    )
+    fenetre.ajouter_fichiers()
+    assert appels[-1][0] == "fichiers"
+    assert fenetre._dernier_dossier_selection == dossier
+    fenetre.ajouter_fichiers()
+    assert appels[-1][1] == dossier
+
+    fenetre.ajouter_dossier()
+    assert appels[-1][0] == "dossier"
+    assert appels[-1][1] == dossier
+    assert fenetre._dernier_dossier_selection == sous
+    fenetre.ajouter_dossier()
+    assert appels[-1][1] == sous
+
+
+# ---------------------------------------------------------------------------
+# Journal : conservation de la position de lecture
+# ---------------------------------------------------------------------------
+
+
+def _long_texte(prefixe: str, debut: int, fin: int) -> str:
+    return "\n".join(f"{prefixe} {i:03d}" for i in range(debut, fin))
+
+
+def _ligne_haut(rapport) -> int:
+    return int(str(rapport.index("@0,0")).split(".")[0])
+
+
+def test_journal_conserve_position_quand_utilisateur_est_remonte(racine_tk) -> None:
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        executer_fichier=FauxExecuteur(),
+        binaire_lilypond=None,
+        module_dnd=None,
+    )
+    fenetre._afficher_texte(_long_texte("ligne", 1, 201))
+    racine_tk.update()
+    fenetre.rapport.yview("40.0")
+    racine_tk.update()
+    assert fenetre.rapport.yview()[1] < 0.999
+    ligne_avant = _ligne_haut(fenetre.rapport)
+    assert ligne_avant > 1
+
+    fenetre._afficher_texte(_long_texte("ligne", 1, 321))
+    racine_tk.update()
+    assert _ligne_haut(fenetre.rapport) == ligne_avant
+    assert fenetre.rapport.yview()[1] < 0.999
+
+
+def test_journal_reste_en_bas_quand_utilisateur_est_en_bas(racine_tk) -> None:
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        executer_fichier=FauxExecuteur(),
+        binaire_lilypond=None,
+        module_dnd=None,
+    )
+    fenetre._afficher_texte(_long_texte("ligne", 1, 201))
+    racine_tk.update()
+    fenetre.rapport.yview_moveto(1.0)
+    racine_tk.update()
+    assert fenetre.rapport.yview()[1] >= 0.999
+
+    fenetre._afficher_texte(_long_texte("ligne", 1, 321))
+    racine_tk.update()
+    assert fenetre.rapport.yview()[1] >= 0.999
+    assert "ligne 320" in fenetre.rapport.get("1.0", "end")
+
+
+def test_rapport_selection_conserve_position_remontee(
+    racine_tk, tmp_path: Path
+) -> None:
+    fichier = _ecrire_partition(tmp_path / "a.ly")
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        chemins_initiaux=[fichier],
+        executer_fichier=FauxExecuteur(),
+        binaire_lilypond=None,
+        module_dnd=None,
+    )
+    iid = fenetre._iid_pour(fichier)
+    cle = str(fichier.resolve())
+    fenetre._resultats[cle] = gp.ResultatExecution(
+        source=fichier,
+        sortie=None,
+        pdf=None,
+        code=0,
+        rapport=_long_texte("rapport", 1, 201),
+        erreur=None,
+    )
+    fenetre.tableau.selection_set(iid)
+    fenetre._afficher_rapport_selection()
+    racine_tk.update()
+    fenetre.rapport.yview("30.0")
+    racine_tk.update()
+    ligne_avant = _ligne_haut(fenetre.rapport)
+    assert ligne_avant > 1
+    assert fenetre.rapport.yview()[1] < 0.999
+
+    fenetre._resultats[cle] = gp.ResultatExecution(
+        source=fichier,
+        sortie=None,
+        pdf=None,
+        code=0,
+        rapport=_long_texte("rapport", 1, 321),
+        erreur=None,
+    )
+    fenetre._afficher_rapport_selection()
+    racine_tk.update()
+    assert _ligne_haut(fenetre.rapport) == ligne_avant
+    assert fenetre.rapport.yview()[1] < 0.999

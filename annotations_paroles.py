@@ -30,10 +30,17 @@ MARQUEUR_ANNOTATIONS_DEBUT = "% === LILYCORE_ANNOTATIONS_DEBUT ==="
 MARQUEUR_ANNOTATIONS_FIN = "% === LILYCORE_ANNOTATIONS_FIN ==="
 
 # Pas vertical entre deux pistes (staff-spaces), partagé Python/Scheme.
-DY_RYTHME = 2.4
-_DY_RYTHME_FRACTION = Fraction(12, 5)
+# Une piste réserve l'encre réelle d'un LyricText font-size=1 (ornements
+# compris) et une marge libre entre deux pistes adjacentes.
+DY_RYTHME = 3.2
+_DY_RYTHME_FRACTION = Fraction(16, 5)
+# Encombrement réel de l'encre d'un LyricText autour de sa ligne de base
+# (staff-spaces) : au-dessus (ascendantes, symboles hauts) et au-dessous
+# (descendantes, ornements abaissés par \lower).
+LC_INK_ABOVE = 2.0
+LC_INK_BELOW = 0.85
 # Espace vertical supplémentaire à la frontière des bandes fa/sol.
-SEP_RYTHME_GAP = 1.2
+SEP_RYTHME_GAP = 1.4
 
 _RE_BLOC_ANNOTATIONS = re.compile(
     r"(?m)^"
@@ -79,8 +86,21 @@ class ItemGroupe:
 
     @property
     def bande(self) -> str:
-        """Bande ``sol`` si au moins une note du groupe est en clef de sol."""
+        """Bande de rendu du groupe.
 
+        Si les notes portent une bande calculée par portée (score
+        multi-portées), un unisson inter-portées va dans ``sol`` dès qu'au
+        moins une note appartient à la bande supérieure. Sinon (mono-portée,
+        TSV historique, tests synthétiques), repli exact sur ``note.clef`` :
+        ``sol`` si au moins une note est en clef de sol, ``fa`` sinon.
+        """
+
+        bandes = {
+            getattr(note, "bande", "")
+            for note in self.notes
+        } - {""}
+        if bandes:
+            return "sol" if "sol" in bandes else "fa"
         return (
             "sol"
             if any(getattr(note, "clef", "") == "sol" for note in self.notes)
@@ -870,14 +890,17 @@ _SCHEME_COUCHE_RYTHME = (
     r"""  ;; --- Couche d'annotations : indications rythmiques (mini piano-roll) ---
   ;; Pas vertical entre pistes (staff-spaces), partage Python/Scheme.
   (define lc-rhythm-dy @DY_RYTHME@)
+  ;; Encombrement d'encre d'un LyricText autour de sa ligne de base.
+  (define lc-rhythm-ink-above @LC_INK_ABOVE@)
+  (define lc-rhythm-ink-below @LC_INK_BELOW@)
   ;; Espace vertical supplementaire entre les bandes fa et sol.
   (define lc-rhythm-sep-gap @SEP_RYTHME_GAP@)
   ;; Separatrice pointillee fine grise, sur toute la largeur du systeme.
   (define lc-rhythm-sep-thickness-factor 0.7)
   (define lc-rhythm-sep-dash 0.10)
   (define lc-rhythm-sep-step 0.45)
-  ;; Demi-hauteur du texte des paroles : centre vertical des barres.
-  (define lc-rhythm-bar-mid-y 0.48)
+  ;; Centre vertical des barres, aligne sur le milieu de l'encre des paroles.
+  (define lc-rhythm-bar-mid-y 0.58)
   ;; Finesse de la barre : 0.8 * line-thickness.
   (define lc-rhythm-thickness-factor 0.8)
   ;; Gris moyen des barres et du rappel apres saut de ligne.
@@ -900,12 +923,47 @@ _SCHEME_COUCHE_RYTHME = (
     ;; m = 0 garde la piste de base fa pour la separatrice et les silences.
     (max 1 fa-max))
 
+  (define (lc-rhythm-known-fa-max)
+    ;; Maximum fa connu toutes pistes confondues : repli conservateur quand
+    ;; le systeme n'est pas encore disponible (avant line-breaking).
+    (let ((m (let loop ((entries lc-rhythm-lyric-fa-max) (max-fa 0))
+               (if (null? entries)
+                   max-fa
+                   (loop (cdr entries) (max max-fa (cdar entries)))))))
+      (for-each
+       (lambda (sp)
+         (when (ly:grob? sp)
+           (let* ((details (ly:grob-property sp 'details '()))
+                  (band (or (assq-ref details 'band) "fa"))
+                  (lane (or (assq-ref details 'lane) 0)))
+             (when (string=? band "fa")
+               (set! m (max m (+ lane 1)))))))
+       lc-rhythm-bar-spanners)
+      m))
+
+  (define (lc-rhythm-fa-max-local grob)
+    ;; Pistes fa memorisees pour cette syllabe lors de l'engraving.
+    (let ((entry (assq grob lc-rhythm-lyric-fa-max)))
+      (if entry
+          (cdr entry)
+          (lc-rhythm-known-fa-max))))
+
   (define (lc-rhythm-band-y band lane fa-max)
     (let* ((m (lc-rhythm-effective-fa-max fa-max))
            (dy lc-rhythm-dy))
       (if (string=? band "sol")
           (+ (* m dy) lc-rhythm-sep-gap (* lane dy))
           (* lane dy))))
+
+  (define (lc-rhythm-separator-y fa-max)
+    ;; Centre la separatrices entre l'encre haute de la derniere piste fa et
+    ;; l'encre basse de la premiere piste sol (metriques reelles + garde).
+    (let* ((m (lc-rhythm-effective-fa-max fa-max))
+           (dy lc-rhythm-dy)
+           (fa-top (+ (* (- m 1) dy) lc-rhythm-ink-above))
+           (sol-bottom (- (+ (* m dy) lc-rhythm-sep-gap)
+                          lc-rhythm-ink-below)))
+      (/ (+ fa-top sol-bottom) 2.0)))
 
   (define (lc-rhythm-bar-pieces sp)
     (let* ((orig (and (ly:grob? sp) (or (ly:grob-original sp) sp)))
@@ -919,7 +977,7 @@ _SCHEME_COUCHE_RYTHME = (
 
   (define (lc-rhythm-system-fa-max sys)
     (if (not (ly:grob? sys))
-        0
+        (lc-rhythm-known-fa-max)
         (let ((cached (assq sys lc-rhythm-system-fa-cache)))
           (if cached
               (cdr cached)
@@ -981,11 +1039,34 @@ _SCHEME_COUCHE_RYTHME = (
 
   (define (lc-rhythm-lyric-stencil grob)
     (let* ((sys (ly:grob-system grob))
-           (prev lc-rhythm-current-fa-max))
-      (set! lc-rhythm-current-fa-max (lc-rhythm-system-fa-max sys))
+           (prev lc-rhythm-current-fa-max)
+           ;; Avant line-breaking, ly:grob-system est vide : on reserve les
+           ;; pistes fa memorisees pour la syllabe (ou le max connu).
+           (fa-max (if (ly:grob? sys)
+                       (max (lc-rhythm-system-fa-max sys)
+                            (lc-rhythm-fa-max-local grob))
+                       (lc-rhythm-fa-max-local grob))))
+      (set! lc-rhythm-current-fa-max fa-max)
       (let ((stil (ly:text-interface::print grob)))
         (set! lc-rhythm-current-fa-max prev)
         stil)))
+
+  ;; Le stencil ci-dessus est evalue avant le line-breaking (necessaire pour
+  ;; mesurer la largeur horizontale) : ly:grob-system est encore vide et la
+  ;; bande sol utilisait alors les pistes fa locales de la colonne, ce qui la
+  ;; desalignait des autres colonnes du meme systeme. Une fois les systemes
+  ;; connus, on recalcule le stencil avec le maximum fa reel du systeme.
+  (define (lc-rhythm-lyric-after-line-breaking grob)
+    (let* ((sys (ly:grob-system grob))
+           (prev lc-rhythm-current-fa-max)
+           (fa-max (if (ly:grob? sys)
+                       (max (lc-rhythm-system-fa-max sys)
+                            (lc-rhythm-fa-max-local grob))
+                       (lc-rhythm-fa-max-local grob))))
+      (set! lc-rhythm-current-fa-max fa-max)
+      (let ((stil (ly:text-interface::print grob)))
+        (set! lc-rhythm-current-fa-max prev)
+        (ly:grob-set-property! grob 'stencil stil))))
 
   ;; Interprete un markup avec la police et la taille effectives d'un grob.
   (define (lc-markup-stencil lyric-grob mkup)
@@ -1144,7 +1225,6 @@ _SCHEME_COUCHE_RYTHME = (
       (if (or (not (ly:grob? left-bound)) (not (ly:grob? right-bound)))
           empty-stencil
           (let* ((fa-max (lc-rhythm-system-fa-max my-sys))
-                 (m (lc-rhythm-effective-fa-max fa-max))
                  (layout (ly:grob-layout grob))
                  (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
                  (thick (* line-thick lc-rhythm-sep-thickness-factor))
@@ -1155,7 +1235,7 @@ _SCHEME_COUCHE_RYTHME = (
                  (spanner-x (ly:grob-relative-coordinate grob common-x X))
                  (x1 (- (lc-grob-left-x left-bound common-x) spanner-x))
                  (x2 (- (lc-grob-right-x right-bound common-x) spanner-x))
-                 (y-sep (* m lc-rhythm-dy)))
+                 (y-sep (lc-rhythm-separator-y fa-max)))
             (lc-rhythm-dotted-line thick x1 x2 y-sep)))))
 
   ;; Fabrique de la couche « rythme » pour l'engraver Lyrics.
@@ -1165,9 +1245,12 @@ _SCHEME_COUCHE_RYTHME = (
           (step-stops '())
           (separator #f)
           (separator-pending #f)
+          (separator-enabled #f)
           (pending-fa-max #f))
       (define (ensure-separator! trans)
-        (when (not (ly:grob? separator))
+        ;; Le spanner n'est cree que si le score bi-bande a emis lcBiBande :
+        ;; en mono-bande aucune separateur n'est tracee.
+        (when (and separator-enabled (not (ly:grob? separator)))
           (let ((sp (ly:engraver-make-spanner trans 'HorizontalBracket '())))
             (ly:grob-set-property! sp 'outside-staff-priority #f)
             (ly:grob-set-property! sp 'Y-offset 0)
@@ -1193,6 +1276,8 @@ _SCHEME_COUCHE_RYTHME = (
       (list
        (cons 'on-event
              (lambda (trans ev)
+               (when (eq? (car ev) 'separator-on)
+                 (set! separator-enabled #t))
                (ensure-separator! trans)
                (case (car ev)
                  ((fa-max)
@@ -1300,9 +1385,18 @@ _SCHEME_COUCHE_RYTHME = (
   (define lcFaMax
     (define-music-function (m)
       (integer?)
-      (lc-emit-annotation (list 'fa-max m))))"""
+      (lc-emit-annotation (list 'fa-max m))))
+
+  ;; Active la separateur horizontale fa/sol : emis une fois par score
+  ;; uniquement quand les deux bandes coexistent reellement.
+  (define lcBiBande
+    (define-music-function ()
+      ()
+      (lc-emit-annotation (list 'separator-on))))"""
 ).replace("@DY_RYTHME@", str(DY_RYTHME)).replace(
     "@SEP_RYTHME_GAP@", str(SEP_RYTHME_GAP)
+).replace("@LC_INK_ABOVE@", str(LC_INK_ABOVE)).replace(
+    "@LC_INK_BELOW@", str(LC_INK_BELOW)
 )
 
 
@@ -1322,6 +1416,7 @@ REGISTRE_COUCHES: dict[str, CoucheAnnotation] = {
             "\\lcBarStart" in texte
             or "\\lcBarStop" in texte
             or "\\lcFaMax" in texte
+            or "\\lcBiBande" in texte
         ),
         code_scheme=_SCHEME_COUCHE_RYTHME,
     ),
@@ -1372,6 +1467,8 @@ def construire_preambule_annotations(couches: Sequence[str]) -> str:
         "    \\Lyrics\n"
         "    \\consists #lc-lyric-annotations-engraver\n"
         "    \\override LyricText.stencil = #lc-rhythm-lyric-stencil\n"
+        "    \\override LyricText.after-line-breaking = "
+        "#lc-rhythm-lyric-after-line-breaking\n"
         "  }\n"
         "}\n"
         f"{MARQUEUR_ANNOTATIONS_FIN}\n"

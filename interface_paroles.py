@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
-"""Interface graphique Windows de ``generer_paroles.py`` (bibliothèque standard).
+"""Interface graphique de ``generer_paroles.py`` (bibliothèque standard).
 
 Fonctions :
-  - glisser-déposer natif Windows (``WM_DROPFILES`` via ``ctypes``) de fichiers
-    ``.ly``, multi-fichiers ou dossiers, plus sélection par explorateur et
-    saisie manuelle de chemin ;
+  - glisser-déposer natif Windows (``WM_DROPFILES`` via ``ctypes``) et, hors
+    Windows, glisser-déposer optionnel via ``tkinterdnd2`` (paquet tiers non
+    obligatoire) ; fichiers ``.ly``, multi-fichiers ou dossiers ;
+  - sélecteur intégré de fichiers/dossiers (``DialogueSelection``) avec barre
+    de chemin, navigation (remonter, accueil, dossier courant), filtre ``.ly``
+    et mémoire du dernier dossier validé ;
   - options cliquables (récursif, ornements, agréments, compilation, cache,
     fichier de règles) ;
   - exécution asynchrone (thread + ``queue``) avec progression, arrêt propre
-    entre deux fichiers, rapports détaillés et ouverture du PDF généré.
+    entre deux fichiers, rapports détaillés et ouverture du PDF généré ;
+  - journal qui préserve la position de lecture de l'utilisateur (sauf s'il
+    est collé en bas, où il continue de suivre la génération).
 
 100 % bibliothèque standard (Python 3.13) : ``tkinter``, ``ttk``, ``ctypes``.
-Hors Windows, le glisser-déposer est simplement désactivé (les boutons et les
-dialogues restent fonctionnels).
+Sans ``tkinterdnd2`` hors Windows, le glisser-déposer est simplement désactivé
+(les boutons et le sélecteur intégré restent fonctionnels).
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ import os
 import queue
 import sys
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
@@ -366,6 +372,611 @@ class GestionnaireDropWin32:
 
 
 # ---------------------------------------------------------------------------
+# Glisser-déposer TkinterDnD (Linux, optionnel)
+# ---------------------------------------------------------------------------
+
+
+def importer_tkinterdnd2() -> object | None:
+    """Import isolé de ``tkinterdnd2`` (paquet tiers facultatif)."""
+
+    try:
+        import tkinterdnd2  # type: ignore[import-not-found]
+    except Exception:
+        return None
+    return tkinterdnd2
+
+
+def charger_module_dnd(
+    importateur: Callable[[], object | None] | None = None,
+) -> object | None:
+    """Détection injectable de ``tkinterdnd2`` (``None`` si absent/inexploitable)."""
+
+    if importateur is None:
+        importateur = importer_tkinterdnd2
+    try:
+        module = importateur()
+    except Exception:
+        return None
+    return module
+
+
+def creer_racine(module_dnd: object | None = None) -> "tk.Tk":
+    """Crée la racine Tk, via ``TkinterDnD.Tk()`` si le module est disponible."""
+
+    if tk is None:  # pragma: no cover
+        raise RuntimeError("tkinter indisponible")
+    if module_dnd is not None:
+        wrapper = getattr(module_dnd, "TkinterDnD", None)
+        fabrique = getattr(wrapper, "Tk", None)
+        if callable(fabrique):
+            try:
+                return fabrique()
+            except Exception:
+                pass
+    return tk.Tk()
+
+
+def extraire_chemins_dnd(root: "tk.Misc", data: object) -> list[str]:
+    """Découpe ``event.data`` de TkinterDnD (liste Tcl, accolades conservées)."""
+
+    if data is None:
+        return []
+    texte = str(data)
+    if not texte.strip():
+        return []
+    tk_interp = getattr(root, "tk", None)
+    splitlist = getattr(tk_interp, "splitlist", None)
+    elements: Iterable[object]
+    if callable(splitlist):
+        try:
+            elements = splitlist(texte)
+        except Exception:
+            elements = [texte]
+    else:
+        elements = [texte]
+    chemins: list[str] = []
+    for element in elements:
+        valeur = str(element)
+        if not valeur:
+            continue
+        # Certains fournisseurs renvoient encore une entrée globale entourée
+        # d'accolades : ``splitlist`` les retire déjà, ceci couvre le repli.
+        if (
+            len(valeur) >= 2
+            and valeur[0] == "{"
+            and valeur[-1] == "}"
+        ):
+            valeur = valeur[1:-1]
+        if valeur:
+            chemins.append(valeur)
+    return chemins
+
+
+class GestionnaireDropTkinterDnD:
+    """Active ``drop_target_register(DND_FILES)`` sur la racine/zone Tk.
+
+    Utilisé hors Windows quand ``tkinterdnd2`` est installé et que la racine a
+    été créée par ``TkinterDnD.Tk()``. Sans module ou sans méthode DnD, l'objet
+    reste inactif sans lever d'exception.
+    """
+
+    def __init__(
+        self,
+        root: "tk.Misc",
+        callback: Callable[[list[str]], None],
+        module: object | None,
+        zone: "tk.Misc | None" = None,
+    ) -> None:
+        self.root = root
+        self.callback = callback
+        self.module = module
+        self.zone = zone if zone is not None else root
+        self.actif = False
+        self.erreur: str | None = None
+        self._dnd_files: object | None = None
+        self._lie_id: object | None = None
+
+        if module is None or tk is None:
+            self.erreur = "module tkinterdnd2 indisponible"
+            return
+        if not (
+            hasattr(self.zone, "drop_target_register")
+            and hasattr(self.zone, "dnd_bind")
+        ):
+            self.erreur = "racine Tk non créée via TkinterDnD.Tk()"
+            return
+        try:
+            dnd_files = getattr(module, "DND_FILES", None)
+            if dnd_files is None:
+                wrapper = getattr(module, "TkinterDnD", None)
+                dnd_files = getattr(wrapper, "DND_FILES", None)
+            self._dnd_files = dnd_files if dnd_files is not None else "DND_Files"
+            self.zone.drop_target_register(self._dnd_files)
+            self._lie_id = self.zone.dnd_bind("<<Drop>>", self._sur_drop)
+            self.actif = True
+        except Exception as exc:
+            self.erreur = f"{type(exc).__name__} : {exc}"
+            self.actif = False
+
+    def _sur_drop(self, event: object) -> str:
+        donnees = getattr(event, "data", event)
+        chemins = extraire_chemins_dnd(self.root, donnees)
+        if chemins:
+            try:
+                self.callback(chemins)
+            except Exception:  # pragma: no cover - callback applicatif
+                pass
+        action = getattr(event, "action", None)
+        return str(action) if action else "copy"
+
+    def desactiver(self) -> None:
+        """Retire la cible de dépôt (idempotent, jamais d'exception)."""
+
+        if not self.actif:
+            return
+        self.actif = False
+        try:
+            desinscrire = getattr(self.zone, "drop_target_unregister", None)
+            if callable(desinscrire):
+                desinscrire()
+        except Exception:  # pragma: no cover - racine déjà détruite
+            pass
+        if self._lie_id is not None:
+            try:
+                delier = getattr(self.zone, "dnd_unbind", None)
+                if callable(delier):
+                    delier("<<Drop>>", self._lie_id)
+            except Exception:  # pragma: no cover - API facultative
+                pass
+            self._lie_id = None
+
+
+# ---------------------------------------------------------------------------
+# Sélecteur intégré de fichiers/dossiers (bibliothèque standard)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ContenuDossier:
+    """Résultat pur du listage d'un dossier pour le sélecteur intégré."""
+
+    dossiers: tuple[Path, ...] = ()
+    fichiers: tuple[Path, ...] = ()
+    erreur: str | None = None
+
+
+def normaliser_chemin_saisi(
+    texte: str | Path, dossier_courant: Path | None = None
+) -> Path | None:
+    """Nettoie un chemin saisi (guillemets, espaces, ``~``) et le rend absolu.
+
+    Un chemin relatif est résolu par rapport à ``dossier_courant`` (ou au
+    dossier de travail courant à défaut). Renvoie ``None`` si la saisie est
+    vide ou inexploitable.
+    """
+
+    brut = gp.nettoyer_entree(texte)
+    if not brut:
+        return None
+    try:
+        chemin = Path(os.path.expanduser(brut))
+        if not chemin.is_absolute():
+            base = Path(dossier_courant) if dossier_courant is not None else Path.cwd()
+            chemin = base / chemin
+        return Path(os.path.normpath(str(chemin)))
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+
+def lister_contenu_dossier(
+    dossier: str | Path, tous_fichiers: bool = False
+) -> ContenuDossier:
+    """Liste les sous-dossiers et fichiers d'un dossier, sans exception.
+
+    Les sous-dossiers sont toujours retournés ; en mode filtré seuls les
+    fichiers ``.ly`` (insensible à la casse) sont retournés. Les entrées
+    illisibles (permissions) sont ignorées et un dossier disparu ou illisible
+    produit ``ContenuDossier(erreur=...)``.
+    """
+
+    base = Path(dossier)
+    try:
+        if not base.exists():
+            return ContenuDossier(erreur=f"Dossier introuvable : {base}")
+        if not base.is_dir():
+            return ContenuDossier(erreur=f"N'est pas un dossier : {base}")
+    except OSError as exc:
+        return ContenuDossier(erreur=f"Dossier illisible : {base} ({exc})")
+
+    dossiers: list[Path] = []
+    fichiers: list[Path] = []
+    try:
+        with os.scandir(base) as entrees:
+            for entree in entrees:
+                try:
+                    chemin = base / entree.name
+                    if entree.is_dir():
+                        dossiers.append(chemin)
+                    elif entree.is_file():
+                        if tous_fichiers or chemin.suffix.lower() == ".ly":
+                            fichiers.append(chemin)
+                except OSError:
+                    # Nom ou attribut illisible : on l'ignore proprement.
+                    continue
+    except OSError as exc:
+        return ContenuDossier(erreur=f"Dossier illisible : {base} ({exc})")
+
+    dossiers.sort(key=lambda p: (p.name.casefold(), p.name))
+    fichiers.sort(key=lambda p: (p.name.casefold(), p.name))
+    return ContenuDossier(tuple(dossiers), tuple(fichiers))
+
+
+def dossier_initial(dossier_prefere: str | Path | None = None) -> Path:
+    """Dossier de départ : préférence valide, sinon cwd, sinon home."""
+
+    candidats: list[Path] = []
+    if dossier_prefere is not None:
+        prefere = normaliser_chemin_saisi(str(dossier_prefere))
+        if prefere is not None:
+            candidats.append(prefere)
+    try:
+        candidats.append(Path.cwd())
+    except OSError:
+        pass
+    try:
+        candidats.append(Path.home())
+    except RuntimeError:
+        pass
+    for candidat in candidats:
+        try:
+            if candidat.is_dir():
+                return candidat
+        except OSError:
+            continue
+    return Path(os.path.abspath(os.sep))
+
+
+class DialogueSelection:
+    """Fenêtre modale de sélection de fichiers ``.ly`` ou de dossier.
+
+    Mode ``"fichiers"`` : sélection multiple (dossiers navigables, fichiers
+    ``.ly`` listés, case « Tous les fichiers » pour lever le filtre).
+    Mode ``"dossier"`` : un seul dossier (sélection du sous-dossier choisi ou
+    du dossier courant).
+    """
+
+    MODE_FICHIERS = "fichiers"
+    MODE_DOSSIER = "dossier"
+
+    def __init__(
+        self,
+        parent: "tk.Misc",
+        mode: str = MODE_FICHIERS,
+        dossier_depart: str | Path | None = None,
+    ) -> None:
+        if tk is None:  # pragma: no cover
+            raise RuntimeError("tkinter indisponible")
+        if mode not in (self.MODE_FICHIERS, self.MODE_DOSSIER):
+            raise ValueError(f"mode inconnu : {mode!r}")
+        self.parent = parent
+        self.mode = mode
+        self.resultat: list[Path] | None = None
+        self.dossier_courant = dossier_initial(dossier_depart)
+        self._elements: dict[str, Path] = {}
+
+        self.fenetre = tk.Toplevel(parent)
+        self.fenetre.title(
+            "Choisir une ou plusieurs partitions"
+            if mode == self.MODE_FICHIERS
+            else "Choisir un dossier de partitions"
+        )
+        self.fenetre.geometry("760x500")
+        self.fenetre.minsize(560, 360)
+        try:
+            self.fenetre.transient(parent)
+        except Exception:  # pragma: no cover - parent particulier
+            pass
+        self.chemin_var = tk.StringVar(
+            master=self.fenetre, value=str(self.dossier_courant)
+        )
+        self.message_var = tk.StringVar(master=self.fenetre, value="")
+        self.tous_fichiers = tk.BooleanVar(master=self.fenetre, value=False)
+        self._construire()
+        self._rafraichir()
+        self.fenetre.protocol("WM_DELETE_WINDOW", self._annuler)
+        self.fenetre.bind("<Escape>", lambda _e: self._annuler())
+
+    def _construire(self) -> None:
+        principal = ttk.Frame(self.fenetre, padding=10)
+        principal.pack(fill="both", expand=True)
+
+        ligne_chemin = ttk.Frame(principal)
+        ligne_chemin.pack(fill="x")
+        ttk.Label(ligne_chemin, text="Chemin").pack(side="left")
+        self.entree_chemin = ttk.Entry(
+            ligne_chemin, textvariable=self.chemin_var
+        )
+        self.entree_chemin.pack(side="left", fill="x", expand=True, padx=6)
+        self.entree_chemin.bind("<Return>", self._sur_aller)
+        ttk.Button(ligne_chemin, text="Aller", command=self._sur_aller).pack(
+            side="left"
+        )
+
+        ligne_nav = ttk.Frame(principal)
+        ligne_nav.pack(fill="x", pady=(6, 0))
+        ttk.Button(
+            ligne_nav, text="Remonter", command=self._remonter
+        ).pack(side="left")
+        ttk.Button(
+            ligne_nav, text="Accueil", command=self._aller_accueil
+        ).pack(side="left", padx=(4, 0))
+        ttk.Button(
+            ligne_nav, text="Dossier courant", command=self._aller_courant
+        ).pack(side="left", padx=(4, 0))
+        if self.mode == self.MODE_FICHIERS:
+            ttk.Checkbutton(
+                ligne_nav,
+                text="Tous les fichiers",
+                variable=self.tous_fichiers,
+                command=self._rafraichir,
+            ).pack(side="right")
+
+        cadre_liste = ttk.Frame(principal)
+        cadre_liste.pack(fill="both", expand=True, pady=(8, 0))
+        self.tableau = ttk.Treeview(
+            cadre_liste,
+            columns=("nom", "genre"),
+            show="headings",
+            selectmode=(
+                "extended"
+                if self.mode == self.MODE_FICHIERS
+                else "browse"
+            ),
+            height=14,
+        )
+        self.tableau.heading("nom", text="Nom")
+        self.tableau.heading("genre", text="Type")
+        self.tableau.column("nom", width=520, anchor="w")
+        self.tableau.column("genre", width=140, anchor="w")
+        defilement = ttk.Scrollbar(
+            cadre_liste, orient="vertical", command=self.tableau.yview
+        )
+        self.tableau.configure(yscrollcommand=defilement.set)
+        self.tableau.pack(side="left", fill="both", expand=True)
+        defilement.pack(side="right", fill="y")
+        self.tableau.bind("<Double-1>", self._sur_double_clic)
+
+        ttk.Label(
+            principal, textvariable=self.message_var, anchor="w"
+        ).pack(fill="x", pady=(6, 0))
+
+        actions = ttk.Frame(principal)
+        actions.pack(fill="x", pady=(8, 0))
+        ttk.Button(actions, text="Choisir", command=self._valider).pack(
+            side="right"
+        )
+        ttk.Button(actions, text="Annuler", command=self._annuler).pack(
+            side="right", padx=(0, 6)
+        )
+
+    def afficher(self) -> list[Path] | None:
+        """Affiche la fenêtre en modal et renvoie les chemins validés."""
+
+        try:
+            self.fenetre.grab_set()
+        except Exception:  # pragma: no cover - pas de gestionnaire de fenêtre
+            pass
+        try:
+            self.entree_chemin.focus_set()
+        except Exception:  # pragma: no cover
+            pass
+        try:
+            self.fenetre.wait_window()
+        finally:
+            try:
+                self.fenetre.grab_release()
+            except Exception:  # pragma: no cover
+                pass
+        return self.resultat
+
+    # -- Navigation ---------------------------------------------------------
+
+    def _naviguer(self, dossier: str | Path) -> bool:
+        cible = Path(dossier)
+        try:
+            if not cible.is_dir():
+                self.message_var.set(f"Dossier introuvable : {cible}")
+                return False
+        except OSError:
+            self.message_var.set(f"Dossier illisible : {cible}")
+            return False
+        self.dossier_courant = cible
+        self.chemin_var.set(str(cible))
+        self._rafraichir()
+        return True
+
+    def _remonter(self) -> None:
+        parent = self.dossier_courant.parent
+        if parent == self.dossier_courant:
+            self.message_var.set("Dossier racine atteint.")
+            return
+        self._naviguer(parent)
+
+    def _aller_accueil(self) -> None:
+        try:
+            accueil = Path.home()
+        except RuntimeError:
+            self.message_var.set("Dossier personnel introuvable.")
+            return
+        self._naviguer(accueil)
+
+    def _aller_courant(self) -> None:
+        try:
+            courant = Path.cwd()
+        except OSError:
+            self.message_var.set("Dossier de travail courant introuvable.")
+            return
+        self._naviguer(courant)
+
+    def _sur_aller(self, _event: object = None) -> str:
+        cible = normaliser_chemin_saisi(
+            self.chemin_var.get(), self.dossier_courant
+        )
+        if cible is None:
+            self.message_var.set("Chemin vide.")
+            return "break"
+        try:
+            est_dossier = cible.is_dir()
+            est_fichier = cible.is_file()
+        except OSError:
+            est_dossier = est_fichier = False
+        if est_dossier:
+            self._naviguer(cible)
+        elif self.mode == self.MODE_FICHIERS and est_fichier:
+            if self._fichier_accepte(cible):
+                self.resultat = [cible]
+                self.fenetre.destroy()
+            else:
+                self.message_var.set(
+                    "Seuls les fichiers .ly sont acceptés "
+                    "(cochez « Tous les fichiers »)."
+                )
+        else:
+            self.message_var.set(f"Chemin introuvable : {cible}")
+        return "break"
+
+    # -- Contenu ------------------------------------------------------------
+
+    def _rafraichir(self) -> None:
+        contenu = lister_contenu_dossier(
+            self.dossier_courant,
+            tous_fichiers=bool(self.tous_fichiers.get())
+            and self.mode == self.MODE_FICHIERS,
+        )
+        self.tableau.delete(*self.tableau.get_children())
+        self._elements.clear()
+        dossiers = contenu.dossiers
+        fichiers = (
+            contenu.fichiers if self.mode == self.MODE_FICHIERS else ()
+        )
+        for index, dossier in enumerate(dossiers):
+            iid = f"d{index}"
+            self._elements[iid] = dossier
+            self.tableau.insert(
+                "", "end", iid=iid, values=(dossier.name, "Dossier")
+            )
+        for index, fichier in enumerate(fichiers):
+            iid = f"f{index}"
+            self._elements[iid] = fichier
+            self.tableau.insert(
+                "", "end", iid=iid, values=(fichier.name, "Fichier")
+            )
+        if contenu.erreur:
+            self.message_var.set(contenu.erreur)
+        elif not self._elements:
+            self.message_var.set("Dossier vide.")
+        else:
+            self.message_var.set(
+                f"{len(dossiers)} dossier(s), {len(fichiers)} fichier(s)."
+            )
+
+    def _fichier_accepte(self, chemin: Path) -> bool:
+        if self.mode != self.MODE_FICHIERS:
+            return False
+        try:
+            if not chemin.is_file():
+                return False
+        except OSError:
+            return False
+        return (
+            bool(self.tous_fichiers.get())
+            or chemin.suffix.lower() == ".ly"
+        )
+
+    def _chemins_selectionnes(self) -> list[Path]:
+        chemins: list[Path] = []
+        for iid in self.tableau.selection():
+            chemin = self._elements.get(iid)
+            if chemin is not None:
+                chemins.append(chemin)
+        return chemins
+
+    def _sur_double_clic(self, event: object) -> None:
+        iid = self.tableau.identify_row(getattr(event, "y", 0))
+        chemin = self._elements.get(iid)
+        if chemin is None:
+            return
+        try:
+            est_dossier = chemin.is_dir()
+        except OSError:
+            est_dossier = False
+        if est_dossier:
+            self._naviguer(chemin)
+        elif self._fichier_accepte(chemin):
+            self.tableau.selection_set(iid)
+            self._valider()
+
+    # -- Validation ---------------------------------------------------------
+
+    def _valider(self) -> None:
+        selection = self._chemins_selectionnes()
+        if self.mode == self.MODE_DOSSIER:
+            if not selection:
+                try:
+                    valide = self.dossier_courant.is_dir()
+                except OSError:
+                    valide = False
+                if not valide:
+                    self.message_var.set(
+                        f"Dossier introuvable : {self.dossier_courant}"
+                    )
+                    return
+                self.resultat = [self.dossier_courant]
+                self.fenetre.destroy()
+                return
+            cible = selection[0]
+            try:
+                if cible.is_dir():
+                    self.resultat = [cible]
+                    self.fenetre.destroy()
+                    return
+            except OSError:
+                pass
+            self.message_var.set("Choisissez un dossier.")
+            return
+
+        if not selection:
+            self.message_var.set("Sélectionnez au moins un fichier.")
+            return
+        if len(selection) == 1:
+            try:
+                if selection[0].is_dir():
+                    self._naviguer(selection[0])
+                    return
+            except OSError:
+                pass
+        fichiers = [p for p in selection if self._fichier_accepte(p)]
+        if not fichiers:
+            self.message_var.set(
+                "Sélectionnez au moins un fichier .ly "
+                "(ou cochez « Tous les fichiers »)."
+            )
+            return
+        if len(fichiers) != len(selection):
+            self.message_var.set("Sélectionnez uniquement des fichiers.")
+            return
+        self.resultat = fichiers
+        self.fenetre.destroy()
+
+    def _annuler(self) -> None:
+        self.resultat = None
+        try:
+            self.fenetre.destroy()
+        except Exception:  # pragma: no cover - déjà détruite
+            pass
+
+
+# ---------------------------------------------------------------------------
 # Ouverture de fichiers
 # ---------------------------------------------------------------------------
 
@@ -402,6 +1013,7 @@ class FenetreLilycore:
         executer_fichier: Callable[..., "gp.ResultatExecution"] | None = None,
         regles_path: str | Path | None = None,
         binaire_lilypond: "gp.BinaireLilyPond | None | object" = _AUTO,
+        module_dnd: object = _AUTO,
     ) -> None:
         if tk is None:  # pragma: no cover
             raise RuntimeError("tkinter indisponible")
@@ -426,7 +1038,11 @@ class FenetreLilycore:
         self._dernier_pdf: Path | None = None
         self._derniere_sortie: Path | None = None
         self._journal = ""
-        self._gestionnaire_drop: GestionnaireDropWin32 | None = None
+        self._gestionnaire_drop: (
+            GestionnaireDropWin32 | GestionnaireDropTkinterDnD | None
+        ) = None
+        self._dernier_dossier_selection: Path | None = None
+        self._module_dnd_charge = False
         self._binaire_lilypond: "gp.BinaireLilyPond | None" = None
         self._erreur_lilypond: str | None = None
 
@@ -466,7 +1082,17 @@ class FenetreLilycore:
             self._binaire_lilypond = None
         else:
             self._binaire_lilypond = binaire_lilypond  # type: ignore[assignment]
-        self._gestionnaire_drop = GestionnaireDropWin32(root, self._sur_depot)
+        if sys.platform == "win32":
+            self._gestionnaire_drop = GestionnaireDropWin32(root, self._sur_depot)
+        else:
+            module_dnd = (
+                charger_module_dnd() if module_dnd is _AUTO else module_dnd
+            )
+            self._module_dnd_charge = module_dnd is not None
+            if module_dnd is not None:
+                self._gestionnaire_drop = GestionnaireDropTkinterDnD(
+                    root, self._sur_depot, module_dnd
+                )
         self._maj_barre_etat()
         root.bind("<Destroy>", self._sur_destroy, add="+")
         self.recursif.trace_add("write", lambda *_: self._rafraichir_partitions())
@@ -708,24 +1334,30 @@ class FenetreLilycore:
             self._rafraichir_partitions()
         return ajoutes
 
+    def _dossier_depart_selection(self) -> Path:
+        return dossier_initial(self._dernier_dossier_selection)
+
     def ajouter_fichiers(self) -> None:
-        chemins = filedialog.askopenfilenames(
-            parent=self.root,
-            title="Choisir une ou plusieurs partitions",
-            filetypes=[
-                ("Partitions LilyPond", "*.ly"),
-                ("Tous les fichiers", "*.*"),
-            ],
+        dialogue = DialogueSelection(
+            self.root,
+            mode="fichiers",
+            dossier_depart=self._dossier_depart_selection(),
         )
+        chemins = dialogue.afficher() or []
         if chemins:
+            self._dernier_dossier_selection = Path(chemins[0]).parent
             self.ajouter_sources(chemins)
 
     def ajouter_dossier(self) -> None:
-        dossier = filedialog.askdirectory(
-            parent=self.root, title="Choisir un dossier de partitions"
+        dialogue = DialogueSelection(
+            self.root,
+            mode="dossier",
+            dossier_depart=self._dossier_depart_selection(),
         )
-        if dossier:
-            self.ajouter_sources([dossier])
+        chemins = dialogue.afficher() or []
+        if chemins:
+            self._dernier_dossier_selection = Path(chemins[0])
+            self.ajouter_sources(chemins)
 
     def ajouter_saisie(self) -> None:
         texte = gp.nettoyer_entree(self.chemin_var.get())
@@ -864,6 +1496,13 @@ class FenetreLilycore:
             self.tableau.item(iid, values=valeurs)
 
     def _afficher_texte(self, texte: str) -> None:
+        en_bas = True
+        ligne_haut = "1.0"
+        try:
+            en_bas = self.rapport.yview()[1] >= 0.999
+            ligne_haut = self.rapport.index("@0,0")
+        except Exception:  # pragma: no cover - widget non encore mappé
+            pass
         self.rapport.configure(state="normal")
         self.rapport.delete("1.0", "end")
         for ligne in texte.splitlines():
@@ -874,6 +1513,16 @@ class FenetreLilycore:
                 etiquette = ("succes",)
             self.rapport.insert("end", ligne + "\n", etiquette)
         self.rapport.configure(state="disabled")
+        try:
+            if en_bas:
+                self.rapport.see("end")
+                self.rapport.yview_moveto(1.0)
+            else:
+                # Restaure la ligne visible en haut : un lecteur qui remonte
+                # dans le journal pendant la génération n'est pas ramené.
+                self.rapport.yview(ligne_haut)
+        except Exception:  # pragma: no cover - widget détruit
+            pass
 
     def _afficher_rapport_selection(self) -> None:
         selection = self.tableau.selection()
@@ -1188,9 +1837,15 @@ class FenetreLilycore:
             etat_lily = "LilyPond 2.26.0 introuvable (compilation impossible)"
         if self._gestionnaire_drop is not None and self._gestionnaire_drop.actif:
             etat_drop = "glisser-déposer : actif"
+        elif sys.platform != "win32" and not self._module_dnd_charge:
+            etat_drop = (
+                "glisser-déposer : indisponible hors Windows sans "
+                "tkinterdnd2 (boutons et sélecteur intégré actifs)"
+            )
         else:
             etat_drop = (
-                "glisser-déposer : indisponible (boutons et dialogues actifs)"
+                "glisser-déposer : indisponible (boutons et sélecteur "
+                "intégré actifs)"
             )
         self.statut_var.set(f"{etat_lily}   ·   {etat_drop}")
 
@@ -1252,9 +1907,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("ERREUR : tkinter est indisponible.", file=sys.stderr)
         return 2
     try:
-        root = tk.Tk()
+        module_dnd = (
+            None if sys.platform == "win32" else charger_module_dnd()
+        )
+        root = creer_racine(module_dnd)
         root.protocol("WM_DELETE_WINDOW", root.destroy)
-        FenetreLilycore(root, chemins_initiaux=list(argv or []))
+        FenetreLilycore(
+            root,
+            chemins_initiaux=list(argv or []),
+            module_dnd=module_dnd,
+        )
         root.mainloop()
         return 0
     except SystemExit:

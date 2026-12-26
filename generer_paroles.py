@@ -143,6 +143,12 @@ class Note:
     key_alts: dict[int, Fraction] = field(default_factory=dict)
     # Clef active de la portée, normalisée ``"fa"``/``"sol"`` (``""`` sinon).
     clef: str = ""
+    # Index ordinal de la portée Staff dans le \score (0 = portée la plus
+    # haute syntaxiquement) ; ``None`` pour les anciens TSV sans 16e colonne.
+    staff_index: int | None = None
+    # Bande verticale de rendu ``"fa"``/``"sol"`` calculée par portée dans un
+    # score multi-portées (``""`` = repli sur ``clef``).
+    bande: str = ""
 
     @property
     def debut(self) -> Fraction:
@@ -452,9 +458,11 @@ def resoudre_lilypond(*, ignorer_cache: bool = False) -> BinaireLilyPond:
     """Résout l'unique installation LilyPond 2.26.0+ utilisable.
 
     Ordre : ``LILYPOND_BIN`` (strict), ``PATH`` (2.26.0+ seulement), puis
-    registre Frescobaldi et emplacements Windows standards. Une version
-    ``PATH`` trop ancienne (2.24.4) est ignorée au profit des replis, puis
-    signalée si aucune installation récente n'existe.
+    sous Linux ``~/tools/lilypond-*/bin/lilypond`` (version réelle sondée,
+    la plus récente ``>= 2.26`` retenue), puis registre Frescobaldi et
+    emplacements Windows standards. Une version ``PATH`` trop ancienne
+    (2.24.4) est ignorée au profit des replis, puis signalée si aucune
+    installation récente n'existe.
     """
 
     global _CACHE_LILYPOND
@@ -496,6 +504,7 @@ def resoudre_lilypond(*, ignorer_cache: bool = False) -> BinaireLilyPond:
             trop_anciennes.append(f"{binaire.version_texte} ({chemin_path})")
 
     candidats: list[Path] = []
+    candidats.extend(_chemins_tools_linux())
     candidats.extend(_chemins_registre_frescobaldi())
     candidats.extend(_chemins_standards_windows())
     valides: list[BinaireLilyPond] = []
@@ -526,7 +535,8 @@ def resoudre_lilypond(*, ignorer_cache: bool = False) -> BinaireLilyPond:
     raise RuntimeError(
         "LilyPond "
         f"{VERSION_LILYPOND_MIN[0]}.{VERSION_LILYPOND_MIN[1]}.0 ou supérieur "
-        "introuvable (PATH, registre Frescobaldi, dossiers standards Windows)"
+        "introuvable (PATH, ~/tools/lilypond-* sous Linux, registre "
+        "Frescobaldi, dossiers standards Windows)"
         + detail
         + " : installez LilyPond 2.26.0+, ajoutez-le au PATH ou définissez "
         "la variable d'environnement LILYPOND_BIN"
@@ -1051,6 +1061,29 @@ def _chemins_registre_frescobaldi() -> list[Path]:
         finally:
             winreg.CloseKey(cle)
     return chemins
+
+
+def _chemins_tools_linux() -> list[Path]:
+    """Installations sous ``~/tools/lilypond-*/bin/lilypond`` (Linux).
+
+    La version réelle de chaque binaire est ensuite sondée par
+    ``_sonder_binaire`` : seule la plus récente ``>= 2.26`` est retenue.
+    """
+
+    if not sys.platform.startswith("linux"):
+        return []
+    try:
+        base = Path.home() / "tools"
+        if not base.is_dir():
+            return []
+        candidats = [
+            chemin
+            for chemin in base.glob("lilypond-*/bin/lilypond")
+            if chemin.is_file()
+        ]
+    except (OSError, RuntimeError, ValueError):
+        return []
+    return sorted(candidats, key=lambda chemin: str(chemin).lower(), reverse=True)
 
 
 def _chemins_standards_windows() -> list[Path]:
@@ -1605,6 +1638,11 @@ def _parser_tsv_score(lignes: list[str]) -> Extraction:
                 if len(champs) > 14
                 else ""
             )
+            # 16e colonne (index 15) : index ordinal de portée dans le \score,
+            # optionnel pour rester rétrocompatible avec les TSV à 12..15 col.
+            staff_index: int | None = None
+            if len(champs) > 15 and champs[15].strip():
+                staff_index = int(champs[15])
             notes.append(
                 Note(
                     moment=moment,
@@ -1623,6 +1661,7 @@ def _parser_tsv_score(lignes: list[str]) -> Extraction:
                     ornements=ornements,
                     key_alts=key_alts,
                     clef=clef,
+                    staff_index=staff_index,
                 )
             )
         # Les lignes inconnues sont ignorées silencieusement (extensibilité).
@@ -2311,6 +2350,36 @@ def _formater_graces(
     return "\\grace { " + " ".join(tokens) + " }"
 
 
+def _classer_bandes_score(notes: Sequence[Note]) -> None:
+    """Classe chaque note en bande de rendu ``"fa"``/``"sol"`` par portée.
+
+    Dans un score multi-portées (au moins deux ``staff_index`` distincts),
+    la portée d'index minimal (la plus haute, normalement ``0``) alimente la
+    bande ``"sol"`` et les autres la bande ``"fa"``, quelle que soit la clef
+    (clefs d'ut incluses). Sinon (TSV anciens sans index, partition mono-
+    portée, tests synthétiques), la bande reste vide et :class:`ItemGroupe`
+    retombe exactement sur la règle historique ``clef == "sol"``.
+    """
+
+    indices = {
+        note.staff_index
+        for note in notes
+        if note.staff_index is not None
+    }
+    if len(indices) < 2:
+        for note in notes:
+            note.bande = ""
+        return
+    index_haut = min(indices)
+    for note in notes:
+        if note.staff_index is None:
+            note.bande = ""
+        elif note.staff_index == index_haut:
+            note.bande = "sol"
+        else:
+            note.bande = "fa"
+
+
 def construire_evenements(
     extraction: Extraction,
     regles: Regles,
@@ -2349,6 +2418,8 @@ def construire_evenements(
     )
     rythme_actif = opts.rythme
 
+    _classer_bandes_score(extraction.notes)
+
     attaques_completes = extraction.attaques
     if max_attaques is not None and 0 <= max_attaques < len(attaques_completes):
         attaques = attaques_completes[:max_attaques]
@@ -2377,6 +2448,20 @@ def construire_evenements(
         )
         compositions_par_moment[attaque.moment] = (parole, items)
         attaques_items.append((attaque.moment, items))
+
+    # La séparatrice horizontale fa/sol n'a de sens que si les deux bandes
+    # coexistent réellement dans le score ; un marqueur unique l'active côté
+    # Scheme, sinon aucun spanner n'est créé.
+    bandes_presentes = {
+        item.bande for _moment, items in attaques_items for item in items
+    }
+    marqueur_separateur: str | None = (
+        "\\lcBiBande"
+        if rythme_actif
+        and "fa" in bandes_presentes
+        and "sol" in bandes_presentes
+        else None
+    )
 
     # Couche « rythme » : barres, pistes verticales et silences.
     resultat_rythme = ResultatRythme(
@@ -2496,6 +2581,9 @@ def construire_evenements(
             morceaux = []
             if prefixe_grace is not None:
                 morceaux.append(prefixe_grace)
+            if marqueur_separateur is not None:
+                morceaux.append(marqueur_separateur)
+                marqueur_separateur = None
             morceaux.extend(ann.apres_grace)
             silences_col = list(silences_par_moment.get(debut, ()))
             if rythme_actif:
@@ -2535,6 +2623,9 @@ def construire_evenements(
         morceaux = []
         if prefixe_grace is not None:
             morceaux.append(prefixe_grace)
+        if marqueur_separateur is not None:
+            morceaux.append(marqueur_separateur)
+            marqueur_separateur = None
         morceaux.extend(ann.apres_grace)
         if rythme_actif:
             morceaux.append(f"\\lcFaMax #{fa_max_par_moment.get(debut, 0)}")

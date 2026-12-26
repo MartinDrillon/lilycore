@@ -38,15 +38,18 @@ global = {
 
   ;; --- Couche d'annotations : indications rythmiques (mini piano-roll) ---
   ;; Pas vertical entre pistes (staff-spaces), partage Python/Scheme.
-  (define lc-rhythm-dy 2.4)
+  (define lc-rhythm-dy 3.2)
+  ;; Encombrement d'encre d'un LyricText autour de sa ligne de base.
+  (define lc-rhythm-ink-above 2.0)
+  (define lc-rhythm-ink-below 0.85)
   ;; Espace vertical supplementaire entre les bandes fa et sol.
-  (define lc-rhythm-sep-gap 1.2)
+  (define lc-rhythm-sep-gap 1.4)
   ;; Separatrice pointillee fine grise, sur toute la largeur du systeme.
   (define lc-rhythm-sep-thickness-factor 0.7)
   (define lc-rhythm-sep-dash 0.10)
   (define lc-rhythm-sep-step 0.45)
-  ;; Demi-hauteur du texte des paroles : centre vertical des barres.
-  (define lc-rhythm-bar-mid-y 0.48)
+  ;; Centre vertical des barres, aligne sur le milieu de l'encre des paroles.
+  (define lc-rhythm-bar-mid-y 0.58)
   ;; Finesse de la barre : 0.8 * line-thickness.
   (define lc-rhythm-thickness-factor 0.8)
   ;; Gris moyen des barres et du rappel apres saut de ligne.
@@ -69,12 +72,47 @@ global = {
     ;; m = 0 garde la piste de base fa pour la separatrice et les silences.
     (max 1 fa-max))
 
+  (define (lc-rhythm-known-fa-max)
+    ;; Maximum fa connu toutes pistes confondues : repli conservateur quand
+    ;; le systeme n'est pas encore disponible (avant line-breaking).
+    (let ((m (let loop ((entries lc-rhythm-lyric-fa-max) (max-fa 0))
+               (if (null? entries)
+                   max-fa
+                   (loop (cdr entries) (max max-fa (cdar entries)))))))
+      (for-each
+       (lambda (sp)
+         (when (ly:grob? sp)
+           (let* ((details (ly:grob-property sp 'details '()))
+                  (band (or (assq-ref details 'band) "fa"))
+                  (lane (or (assq-ref details 'lane) 0)))
+             (when (string=? band "fa")
+               (set! m (max m (+ lane 1)))))))
+       lc-rhythm-bar-spanners)
+      m))
+
+  (define (lc-rhythm-fa-max-local grob)
+    ;; Pistes fa memorisees pour cette syllabe lors de l'engraving.
+    (let ((entry (assq grob lc-rhythm-lyric-fa-max)))
+      (if entry
+          (cdr entry)
+          (lc-rhythm-known-fa-max))))
+
   (define (lc-rhythm-band-y band lane fa-max)
     (let* ((m (lc-rhythm-effective-fa-max fa-max))
            (dy lc-rhythm-dy))
       (if (string=? band "sol")
           (+ (* m dy) lc-rhythm-sep-gap (* lane dy))
           (* lane dy))))
+
+  (define (lc-rhythm-separator-y fa-max)
+    ;; Centre la separatrices entre l'encre haute de la derniere piste fa et
+    ;; l'encre basse de la premiere piste sol (metriques reelles + garde).
+    (let* ((m (lc-rhythm-effective-fa-max fa-max))
+           (dy lc-rhythm-dy)
+           (fa-top (+ (* (- m 1) dy) lc-rhythm-ink-above))
+           (sol-bottom (- (+ (* m dy) lc-rhythm-sep-gap)
+                          lc-rhythm-ink-below)))
+      (/ (+ fa-top sol-bottom) 2.0)))
 
   (define (lc-rhythm-bar-pieces sp)
     (let* ((orig (and (ly:grob? sp) (or (ly:grob-original sp) sp)))
@@ -88,7 +126,7 @@ global = {
 
   (define (lc-rhythm-system-fa-max sys)
     (if (not (ly:grob? sys))
-        0
+        (lc-rhythm-known-fa-max)
         (let ((cached (assq sys lc-rhythm-system-fa-cache)))
           (if cached
               (cdr cached)
@@ -150,11 +188,34 @@ global = {
 
   (define (lc-rhythm-lyric-stencil grob)
     (let* ((sys (ly:grob-system grob))
-           (prev lc-rhythm-current-fa-max))
-      (set! lc-rhythm-current-fa-max (lc-rhythm-system-fa-max sys))
+           (prev lc-rhythm-current-fa-max)
+           ;; Avant line-breaking, ly:grob-system est vide : on reserve les
+           ;; pistes fa memorisees pour la syllabe (ou le max connu).
+           (fa-max (if (ly:grob? sys)
+                       (max (lc-rhythm-system-fa-max sys)
+                            (lc-rhythm-fa-max-local grob))
+                       (lc-rhythm-fa-max-local grob))))
+      (set! lc-rhythm-current-fa-max fa-max)
       (let ((stil (ly:text-interface::print grob)))
         (set! lc-rhythm-current-fa-max prev)
         stil)))
+
+  ;; Le stencil ci-dessus est evalue avant le line-breaking (necessaire pour
+  ;; mesurer la largeur horizontale) : ly:grob-system est encore vide et la
+  ;; bande sol utilisait alors les pistes fa locales de la colonne, ce qui la
+  ;; desalignait des autres colonnes du meme systeme. Une fois les systemes
+  ;; connus, on recalcule le stencil avec le maximum fa reel du systeme.
+  (define (lc-rhythm-lyric-after-line-breaking grob)
+    (let* ((sys (ly:grob-system grob))
+           (prev lc-rhythm-current-fa-max)
+           (fa-max (if (ly:grob? sys)
+                       (max (lc-rhythm-system-fa-max sys)
+                            (lc-rhythm-fa-max-local grob))
+                       (lc-rhythm-fa-max-local grob))))
+      (set! lc-rhythm-current-fa-max fa-max)
+      (let ((stil (ly:text-interface::print grob)))
+        (set! lc-rhythm-current-fa-max prev)
+        (ly:grob-set-property! grob 'stencil stil))))
 
   ;; Interprete un markup avec la police et la taille effectives d'un grob.
   (define (lc-markup-stencil lyric-grob mkup)
@@ -313,7 +374,6 @@ global = {
       (if (or (not (ly:grob? left-bound)) (not (ly:grob? right-bound)))
           empty-stencil
           (let* ((fa-max (lc-rhythm-system-fa-max my-sys))
-                 (m (lc-rhythm-effective-fa-max fa-max))
                  (layout (ly:grob-layout grob))
                  (line-thick (ly:output-def-lookup layout 'line-thickness 0.1))
                  (thick (* line-thick lc-rhythm-sep-thickness-factor))
@@ -324,7 +384,7 @@ global = {
                  (spanner-x (ly:grob-relative-coordinate grob common-x X))
                  (x1 (- (lc-grob-left-x left-bound common-x) spanner-x))
                  (x2 (- (lc-grob-right-x right-bound common-x) spanner-x))
-                 (y-sep (* m lc-rhythm-dy)))
+                 (y-sep (lc-rhythm-separator-y fa-max)))
             (lc-rhythm-dotted-line thick x1 x2 y-sep)))))
 
   ;; Fabrique de la couche « rythme » pour l'engraver Lyrics.
@@ -334,9 +394,12 @@ global = {
           (step-stops '())
           (separator #f)
           (separator-pending #f)
+          (separator-enabled #f)
           (pending-fa-max #f))
       (define (ensure-separator! trans)
-        (when (not (ly:grob? separator))
+        ;; Le spanner n'est cree que si le score bi-bande a emis \lcBiBande :
+        ;; en mono-bande aucune separateur n'est tracee.
+        (when (and separator-enabled (not (ly:grob? separator)))
           (let ((sp (ly:engraver-make-spanner trans 'HorizontalBracket '())))
             (ly:grob-set-property! sp 'outside-staff-priority #f)
             (ly:grob-set-property! sp 'Y-offset 0)
@@ -362,6 +425,8 @@ global = {
       (list
        (cons 'on-event
              (lambda (trans ev)
+               (when (eq? (car ev) 'separator-on)
+                 (set! separator-enabled #t))
                (ensure-separator! trans)
                (case (car ev)
                  ((fa-max)
@@ -471,6 +536,13 @@ global = {
       (integer?)
       (lc-emit-annotation (list 'fa-max m))))
 
+  ;; Active la separateur horizontale fa/sol : emis une fois par score
+  ;; uniquement quand les deux bandes coexistent reellement.
+  (define lcBiBande
+    (define-music-function ()
+      ()
+      (lc-emit-annotation (list 'separator-on))))
+
   ;; Engraver Scheme extensible installe dans le contexte Lyrics.
   ;; Les spanners sont crees dans process-music (via 'on-event) afin que
   ;; Axis_group_engraver du contexte Lyrics les adopte dans son
@@ -519,6 +591,7 @@ global = {
     \Lyrics
     \consists #lc-lyric-annotations-engraver
     \override LyricText.stencil = #lc-rhythm-lyric-stencil
+    \override LyricText.after-line-breaking = #lc-rhythm-lyric-after-line-breaking
   }
 }
 % === LILYCORE_ANNOTATIONS_FIN ===
@@ -526,25 +599,25 @@ global = {
 % Généré automatiquement par lilypond/generer_paroles.py.
 % Ne pas éditer à la main : modifier regles.txt puis relancer le script.
 parolesAuto = \lyricmode {
-  \lcFaMax #1 "⏚"8. \lcFaMax #1 "↹"16 \lcFaMax #1 "d"8. \lcBarStart #1 #"fa" #2 "h" "h" \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16 |
-  \lcBarStart #2 #"fa" #1 "u" "u" \lcFaMax #2 \markup \overlay { \raise #2.4 "u" }8 \lcBarStop #1 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }8 \lcBarStart #3 #"fa" #4 "c" "c" \lcFaMax #5 \markup \overlay { \raise #9.6 "c" }8 \lcBarStart #4 #"fa" #3 "d" "d" \lcFaMax #4 \markup \overlay { \raise #7.2 "d" }8 \lcBarStart #5 #"fa" #0 "p" "p" \lcFaMax #3 \markup \overlay { "p" \raise #4.8 "é" }16 \lcBarStop #3 ##f \lcFaMax #5 \markup \overlay { \raise #9.6 "⏚" }8 \lcBarStop #4 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "c" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "z" }8. \lcBarStart #6 #"fa" #2 "⥎" "⥎" \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16 |
-  \lcBarStop #2 ##f \lcBarStop #5 ##f \lcBarStart #7 #"fa" #0 "o" "o" \lcFaMax #1 "o"8. \lcBarStop #6 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "⥎" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "d" }8 \lcBarStart #8 #"fa" #3 "↹" "↹" \lcFaMax #4 \markup \overlay { \raise #7.2 "↹" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "." }32*2/3 \lcFaMax #2 \markup \overlay { \raise #2.4 "é" }32*2/3 \lcFaMax #2 \markup \overlay { \raise #2.4 "4" }32*2/3 \lcBarStart #9 #"fa" #1 "." "." \lcBarStart #10 #"fa" #2 "é" "é" \lcFaMax #3 \markup \overlay { \raise #2.4 "." \raise #4.8 "é" }8. \lcBarStop #8 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "↹" }16 \lcFaMax #4 \markup \overlay { \raise #7.2 "d" }8. \lcBarStart #11 #"fa" #3 "h" "h" \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }16 |
-  \lcBarStop #7 ##f \lcBarStop #9 ##f \lcBarStart #12 #"fa" #0 "⥘" "⥘" \lcFaMax #1 "⥘"8 \lcBarStop #11 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }8 \lcBarStop #10 ##f \lcBarStart #13 #"fa" #2 "d" "d" \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }8 \lcBarStart #14 #"fa" #1 "é" "é" \lcFaMax #2 \markup \overlay { \raise #2.4 "é" }8 \grace { \skip 8 } \lcBarStop #12 ##f \lcBarStart #15 #"fa" #0 "⥣" "⥣" \lcFaMax #1 "⥣"16 \lcBarStop #13 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "⏚" }8 \lcBarStop #14 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "⥎" }16 \lcBarStart #16 #"fa" #1 "é" "é" \lcFaMax #3 \markup \overlay { \raise #2.4 "é" \raise #4.8 "⥤" }8. \lcFaMax #3 \markup \overlay { \raise #4.8 "s" }16 |
-  \grace { \lcBarStop #15 ##t \lcBarStop #16 ##t \skip 8 } \lcBarStart #17 #"fa" #0 "." "." \lcBarStart #18 #"fa" #2 "⥤" "⥤" \lcFaMax #3 \markup \overlay { "." \raise #4.8 "⥤" }8. \lcFaMax #2 \markup \overlay { \raise #2.4 "d" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "h" }8. \lcBarStop #18 ##f \lcBarStart #19 #"fa" #1 "c" "c" \lcFaMax #3 \markup \overlay { \raise #2.4 "c" \raise #4.8 "⥎" }16 \lcBarStart #20 #"fa" #2 "⥎" "⥎" \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }8. \lcBarStop #19 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "c" }16 \lcBarStop #20 ##f \lcBarStart #21 #"fa" #3 \markup \concat { "⥎" \lower #0.4 \fontsize #-3 "z⥎z" } "⥎" \lcFaMax #4 \markup \overlay { \raise #2.4 \concat { "c" \lower #0.4 \fontsize #-3 "hch" } \raise #7.2 \concat { "⥎" \lower #0.4 \fontsize #-3 "z⥎z" } }8 \lcBarStart #22 #"fa" #2 "d" "d" \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16 \lcBarStop #21 ##f \lcBarStart #23 #"fa" #3 "c" "c" \lcFaMax #4 \markup \overlay { \raise #7.2 "c" }16 |
-  \lcBarStop #17 ##f \lcBarStart #24 #"fa" #1 "é" "é" \lcFaMax #2 \markup \overlay { \raise #2.4 "é" }8 \lcBarStop #23 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "c" }8 \lcBarStart #25 #"fa" #3 "h" "h" \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }8. \lcBarStop #22 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16 \grace { \skip 8 } \lcBarStart #26 #"fa" #0 "e" "e" \lcBarStart #27 #"fa" #2 "✕" "✕" \lcFaMax #3 \markup \overlay { "e" \raise #4.8 "✕" }8. \lcBarStop #25 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }16 \lcFaMax #4 \markup \overlay { \raise #7.2 "c" }8. \lcBarStart #28 #"fa" #3 "z" "z" \lcFaMax #4 \markup \overlay { \raise #7.2 "z" }16 |
-  \lcBarStop #26 ##f \lcBarStart #29 #"fa" #0 "u" "u" \lcFaMax #1 "u"8 \lcBarStop #28 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "z" }8 \lcBarStop #24 ##f \lcBarStart #30 #"fa" #3 "6" "6" \lcFaMax #4 \markup \overlay { \raise #7.2 "6" }16 \lcBarStop #27 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "✕" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "d" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "é" }16 \grace { \skip 8 } \lcBarStop #29 ##f \lcBarStop #30 ##f \lcBarStart #31 #"fa" #0 "q" "q" \lcBarStart #32 #"fa" #1 "." "." \lcBarStart #33 #"fa" #2 "4" "4" \lcFaMax #3 \markup \overlay { "q" \raise #2.4 "." \raise #4.8 "4" }8. \lcFaMax #4 \markup \overlay { \raise #7.2 "d" }16 \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }8. \lcBarStart #34 #"fa" #3 "c" "c" \lcFaMax #4 \markup \overlay { \raise #7.2 "c" }16 |
-  \lcBarStop #31 ##f \lcBarStart #35 #"fa" #0 "a" "a" \lcFaMax #1 "a"8 \lcBarStop #34 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "c" }8 \lcBarStop #32 ##f \lcBarStart #36 #"fa" #3 "h" "h" \lcFaMax #4 \markup \overlay { \raise #7.2 "h" }16 \lcBarStop #33 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "4" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "✕" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "." }16 \grace { \skip 8 } \lcBarStop #35 ##f \lcBarStop #36 ##f \lcBarStart #37 #"fa" #0 "y" "y" \lcBarStart #38 #"fa" #1 "⥘" "⥘" \lcBarStart #39 #"fa" #2 "é" "é" \lcFaMax #3 \markup \overlay { "y" \raise #2.4 "⥘" \raise #4.8 "é" }8. \lcFaMax #4 \markup \overlay { \raise #7.2 "✕" }16 \lcFaMax #4 \markup \overlay { \raise #7.2 "d" }8. \lcFaMax #4 \markup \overlay { \raise #7.2 "❜" }16 |
-  \grace { \lcBarStop #37 ##t \skip 8 } \lcBarStart #40 #"fa" #0 "⥢" "⥢" \lcFaMax #4 \markup \overlay { "⥢" \raise #7.2 "d" }4 \lcBarStop #38 ##f \lcBarStop #39 ##f \lcBarStart #41 #"fa" #3 "h" "h" \lcFaMax #4 \markup \overlay { \raise #2.4 "." \raise #7.2 "h" }8 \lcBarStop #40 ##f \lcBarStart #42 #"fa" #0 "y" "y" \lcBarStart #43 #"fa" #2 "é" "é" \lcFaMax #3 \markup \overlay { "y" \raise #4.8 "é" }16 \lcBarStop #41 ##f \lcBarStart #44 #"fa" #4 "c" "c" \lcFaMax #5 \markup \overlay { \raise #9.6 "c" }16 \lcBarStop #42 ##f \lcBarStart #45 #"fa" #1 "a" "a" \lcFaMax #2 \markup \overlay { \raise #2.4 "a" }8 \lcBarStop #43 ##f \lcBarStart #46 #"fa" #2 "." "." \lcFaMax #3 \markup \overlay { \raise #4.8 "." }8 \lcBarStart #47 #"fa" #0 "⥒" "⥒" \lcBarStart #48 #"fa" #3 "4" "4" \lcFaMax #4 \markup \overlay { "⥒" \raise #7.2 "4" }8 \lcBarStop #44 ##f \lcFaMax #5 \markup \overlay { \raise #9.6 "c" }16 \lcFaMax #5 \markup \overlay { \raise #9.6 "h" }16 |
-  \grace { \lcBarStop #45 ##t \lcBarStop #46 ##t \lcBarStop #47 ##t \lcBarStop #48 ##t \skip 8 } \lcBarStart #49 #"fa" #0 "y" "y" \lcBarStart #50 #"fa" #2 "é" "é" \lcBarStart #51 #"fa" #3 "✕" "✕" \lcBarStart #52 #"fa" #4 "c" "c" \lcFaMax #5 \markup \overlay { "y" \raise #4.8 "é" \raise #7.2 "✕" \raise #9.6 "c" }8. \lcFaMax #2 \markup \overlay { \raise #2.4 "a" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "u" }8. \lcFaMax #2 \markup \overlay { \raise #2.4 "o" }16 \lcBarStop #50 ##f \lcBarStop #51 ##f \lcBarStop #52 ##f \lcBarStart #53 #"fa" #1 "⥘" "⥘" \lcFaMax #2 \markup \overlay { \raise #2.4 "⥘" }8. \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "⥤" }8. \lcBarStart #54 #"fa" #3 "s" "s" \lcFaMax #4 \markup \overlay { \raise #7.2 "s" }16 |
-  \lcBarStop #49 ##f \lcBarStop #53 ##f \lcBarStart #55 #"fa" #0 "⥣" "⥣" \lcBarStart #56 #"fa" #1 "é" "é" \lcFaMax #3 \markup \overlay { "⥣" \raise #2.4 "é" \raise #4.8 "d" }8. \lcBarStop #54 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "⥤" }8. \lcFaMax #3 \markup \overlay { \raise #4.8 "s" }16 \grace { \skip 8 } \lcBarStop #55 ##f \lcBarStop #56 ##f \lcBarStart #57 #"fa" #0 "u" "u" \lcBarStart #58 #"fa" #1 "é" "é" \lcBarStart #59 #"fa" #2 "à" "à" \lcFaMax #4 \markup \overlay { "u" \raise #2.4 "é" \raise #4.8 "à" \raise #7.2 "6" }8 \lcFaMax #4 \markup \overlay { \raise #7.2 "z" }16 \lcFaMax #4 \markup \overlay { \raise #7.2 "6" }16 \grace { \skip 8 } \lcBarStop #58 ##f \lcBarStop #59 ##f \lcBarStart #60 #"fa" #2 "z" "z" \lcFaMax #3 \markup \overlay { \raise #2.4 "4" \raise #4.8 "z" }8 \lcBarStart #61 #"fa" #1 "é" "é" \lcFaMax #2 \markup \overlay { \raise #2.4 "é" }16 \lcBarStop #60 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16 |
-  \grace { \lcBarStop #57 ##t \lcBarStop #61 ##t \skip 8 } \lcBarStart #62 #"fa" #1 "." "." \lcFaMax #3 \markup \overlay { \raise #2.4 "." \raise #4.8 "⥤" }4 \grace { \skip 8 } \lcBarStart #63 #"fa" #2 "z" "z" \lcFaMax #3 \markup \overlay { \raise #4.8 "z" }8 \lcFaMax #1 "u"8 \lcBarStop #63 ##f \lcBarStart #64 #"fa" #0 "q" "q" \lcFaMax #1 "q"8. \lcFaMax #3 \markup \overlay { \raise #4.8 "t" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "s" }8 \lcBarStop #62 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "⏚" }16 \lcBarStart #65 #"fa" #3 "n" "n" \lcFaMax #4 \markup \overlay { \raise #7.2 "n" }16 |
-  \lcBarStop #64 ##f \lcBarStart #66 #"fa" #0 "?" "?" \lcBarStart #67 #"fa" #1 "b" "b" \lcFaMax #3 \markup \overlay { "?" \raise #2.4 "b" \raise #4.8 "c" }8. \lcBarStop #65 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "t" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "s" }8. \lcFaMax #3 \markup \overlay { \raise #4.8 "n" }16 \grace { \skip 8 } \lcBarStop #66 ##f \lcBarStop #67 ##f \lcBarStart #68 #"fa" #0 "o" "o" \lcBarStart #69 #"fa" #1 "b" "b" \lcBarStart #70 #"fa" #2 "d" "d" \lcFaMax #4 \markup \overlay { "o" \raise #2.4 "b" \raise #4.8 "d" \raise #7.2 "Ϟ" }8. \grace { \skip 8 } \lcFaMax #4 \markup \overlay { \raise #7.2 "⥕" }16 \lcBarStop #69 ##f \lcBarStop #70 ##f \lcBarStart #71 #"fa" #2 \markup \concat { "⥕" \lower #0.4 \fontsize #-3 "r⥕r" } "⥕" \lcFaMax #3 \markup \overlay { \raise #2.4 "à" \raise #4.8 \concat { "⥕" \lower #0.4 \fontsize #-3 "r⥕r" } }8 \lcBarStart #72 #"fa" #1 "b" "b" \lcFaMax #2 \markup \overlay { \raise #2.4 "b" }16 \lcBarStop #71 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "n" }16 |
-  \lcBarStop #68 ##f \lcBarStop #72 ##f \lcBarStart #73 #"fa" #0 "é" "é" \lcFaMax #2 \markup \overlay { "é" \raise #2.4 \concat { "n" \lower #0.4 \fontsize #-3 "gng" } }8. \lcFaMax #2 \markup \overlay { \raise #2.4 "t" }16 \lcFaMax #2 \markup \overlay { \raise #2.4 "⥎" }8 \lcFaMax #2 \markup \overlay { \raise #2.4 "t" }32 \lcFaMax #2 \markup \overlay { \raise #2.4 "g" }32 \lcFaMax #2 \markup \overlay { \raise #2.4 "n" }32 \lcFaMax #2 \markup \overlay { \raise #2.4 "r" }32 \grace { \skip 8 } \lcBarStart #74 #"fa" #1 "n" "n" \lcBarStart #75 #"fa" #2 "⥕" "⥕" \lcFaMax #3 \markup \overlay { \raise #2.4 "n" \raise #4.8 "⥕" }8. \lcBarStop #73 ##f \lcFaMax #1 "u"16 \lcFaMax #1 "o"8. \lcBarStop #75 ##f \lcFaMax #3 \markup \overlay { "⥘" \raise #4.8 "⥕" }16 |
-  \lcBarStop #74 ##f \lcBarStart #76 #"fa" #0 "q" "q" \lcBarStart #77 #"fa" #2 "z" "z" \lcBarStart #78 #"fa" #3 "⥤" "⥤" \lcBarStart #79 #"fa" #4 "n" "n" \lcBarStart #80 #"fa" #5 "⥕" "⥕" \lcFaMax #6 \markup \overlay { "q" \raise #4.8 "z" \raise #7.2 "⥤" \raise #9.6 "n" \raise #12 "⥕" }4 \lcBarStart #81 #"fa" #1 "." "." \lcFaMax #2 \markup \overlay { \raise #2.4 "." }8 \lcBarStop #77 ##f \lcBarStop #78 ##f \lcBarStop #79 ##f \lcFaMax #4 \markup \overlay { \raise #7.2 "⏚" }16 \lcBarStop #80 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "r" }16 \lcBarStart #82 #"fa" #2 "z" "z" \lcBarStart #83 #"fa" #3 "⥤" "⥤" \lcBarStart #84 #"fa" #4 "r" "r" \lcFaMax #5 \markup \overlay { \raise #4.8 "z" \raise #7.2 "⥤" \raise #9.6 "r" }8 \lcBarStop #81 ##f \lcFaMax #2 \markup \overlay { \raise #2.4 "⏚" }16 \lcBarStop #76 ##f \lcFaMax #1 "j"16 \lcFaMax #1 "u"8. \lcBarStop #84 ##f \lcFaMax #5 \markup \overlay { "o" \raise #9.6 "r" }16 |
-  \lcBarStop #82 ##f \lcBarStop #83 ##f \lcBarStart #85 #"fa" #0 "y" "y" \lcBarStart #86 #"fa" #2 "z" "z" \lcBarStart #87 #"fa" #3 "⥎" "⥎" \lcBarStart #88 #"fa" #4 "g" "g" \lcBarStart #89 #"fa" #5 "r" "r" \lcFaMax #6 \markup \overlay { "y" \raise #4.8 "z" \raise #7.2 "⥎" \raise #9.6 "g" \raise #12 "r" }8 \lcBarStart #90 #"fa" #1 "⥘" "⥘" \lcFaMax #2 \markup \overlay { \raise #2.4 "⥘" }16 \lcBarStop #86 ##f \lcBarStop #87 ##f \lcBarStop #88 ##f \lcBarStop #89 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "v" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "⥕" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "r" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "n" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "g" }16 \lcFaMax #6 \markup \overlay { \raise #4.8 "d" \raise #7.2 "c" \raise #9.6 "⥎" \raise #12 "n" }8. \lcFaMax #3 \markup \overlay { \raise #4.8 "s" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "⥤" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "z" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "c" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcBarStart #91 #"fa" #2 "d" "d" \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16*2/3 |
-  \lcBarStop #85 ##f \lcBarStop #90 ##f \lcBarStart #92 #"fa" #1 "." "." \lcBarStart #93 #"fa" #3 "h" "h" \lcBarStart #94 #"fa" #4 "⥤" "⥤" \lcFaMax #5 \markup \overlay { \raise #2.4 "." \raise #7.2 "h" \raise #9.6 "⥤" }8 \lcBarStart #95 #"fa" #0 "q" "q" \lcFaMax #1 "q"16 \lcBarStop #91 ##f \lcBarStop #93 ##f \lcBarStop #94 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "⥎" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "z" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "c" }16 \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16 \lcBarStart #96 #"fa" #2 "d" "d" \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16 \lcBarStop #92 ##f \lcBarStop #95 ##f \lcBarStart #97 #"fa" #3 "c" "c" \lcFaMax #4 \markup \overlay { "é" \raise #7.2 "c" }8. \lcFaMax #1 "."32 \lcFaMax #1 "⥘"32 \lcFaMax #1 "o"16 \lcFaMax #1 "u"16 \lcFaMax #1 "a"16 \lcFaMax #1 "⥢"16 |
-  \lcBarStart #98 #"fa" #1 "e" "e" \lcFaMax #2 \markup \overlay { \raise #2.4 "e" }4. \lcBarStop #96 ##f \lcBarStop #97 ##f \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcBarStart #99 #"fa" #0 "✕" "✕" \lcFaMax #4 \markup \overlay { "✕" \raise #4.8 "↹" \raise #7.2 \concat { "c" \lower #0.4 \fontsize #-3 "hch" } }4. \lcFaMax #3 \markup \overlay { \raise #4.8 "d" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "h" }16*2/3 \lcFaMax #3 \markup \overlay { \raise #4.8 "↹" }16*2/3 |
-  \grace { \lcBarStop #98 ##t \lcBarStop #99 ##t \skip 8 } \lcBarStart #100 #"fa" #0 "p" "p" \lcBarStart #101 #"fa" #4 "d" "d" \lcFaMax #5 \markup \overlay { "p" \raise #9.6 "d" }8 \lcFaMax #2 \markup \overlay { \raise #2.4 "." }8 \lcFaMax #2 \markup \overlay { \raise #2.4 "⥘" }8 \lcBarStart #102 #"fa" #3 "é" "é" \lcFaMax #4 \markup \overlay { \raise #7.2 "é" }8 \lcFaMax #3 \markup \overlay { \raise #2.4 "u" \raise #4.8 "⥘" }2 \lcBarStop #100 ##f \lcBarStop #101 ##f \lcBarStop #102 ##f |
+  \lcBiBande \lcFaMax #1 "⏚"8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "q" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }8. \lcBarStart #1 #"sol" #0 "è" "è" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16 |
+  \lcBarStart #2 #"fa" #1 "a" "a" \lcFaMax #2 \markup \overlay { \raise #3.2 "a" }8 \lcBarStop #1 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }8 \lcBarStart #3 #"sol" #2 "j" "j" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #2 "j" }8 \lcBarStart #4 #"sol" #1 "o" "o" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "o" }8 \lcBarStart #5 #"fa" #0 "↹" "↹" \lcFaMax #1 \markup \overlay { "↹" \lcBand #"sol" #0 "u" }16 \lcBarStop #3 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #2 "⏚" }8 \lcBarStop #4 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "j" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" }8. \lcBarStart #6 #"sol" #0 "⥢" "⥢" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 |
+  \lcBarStop #2 ##f \lcBarStop #5 ##f \lcBarStart #7 #"fa" #0 "⥘" "⥘" \lcFaMax #1 "⥘"8. \lcBarStop #6 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }8 \lcBarStart #8 #"sol" #0 "q" "q" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "q" }16 \lcFaMax #2 \markup \overlay { \raise #3.2 "e" }32*2/3 \lcFaMax #2 \markup \overlay { \raise #3.2 "u" }32*2/3 \lcFaMax #2 \markup \overlay { \raise #3.2 "⥒" }32*2/3 \lcBarStart #9 #"fa" #1 "e" "e" \lcBarStart #10 #"fa" #2 "u" "u" \lcFaMax #3 \markup \overlay { \raise #3.2 "e" \raise #6.4 "u" }8. \lcBarStop #8 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "q" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }8. \lcBarStart #11 #"sol" #0 "è" "è" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16 |
+  \lcBarStop #7 ##f \lcBarStop #9 ##f \lcBarStart #12 #"fa" #0 "i" "i" \lcFaMax #1 "i"8 \lcBarStop #11 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }8 \lcBarStop #10 ##f \lcBarStart #13 #"sol" #1 "o" "o" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "o" }8 \lcBarStart #14 #"sol" #0 "u" "u" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "u" }8 \grace { \skip 8 } \lcBarStop #12 ##f \lcBarStart #15 #"fa" #0 "✕" "✕" \lcFaMax #1 "✕"16 \lcBarStop #13 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "⏚" }8 \lcBarStop #14 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 \lcBarStart #16 #"fa" #1 "u" "u" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 "d" \raise #3.2 "u" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "t" }16 |
+  \grace { \lcBarStop #15 ##t \lcBarStop #16 ##t \skip 8 } \lcBarStart #17 #"fa" #0 "e" "e" \lcBarStart #18 #"sol" #0 "d" "d" \lcFaMax #1 \markup \overlay { "e" \lcBand #"sol" #0 "d" }8. \lcFaMax #2 \markup \overlay { \raise #3.2 "o" }16 \lcFaMax #2 \markup \overlay { \raise #3.2 "è" }8. \lcBarStop #18 ##f \lcBarStart #19 #"fa" #1 "j" "j" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 "⥢" \raise #3.2 "j" }16 \lcBarStart #20 #"sol" #0 "⥢" "⥢" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }8. \lcBarStop #19 ##f \lcFaMax #2 \markup \overlay { \raise #3.2 "j" }16 \lcBarStop #20 ##f \lcBarStart #21 #"sol" #0 \markup \concat { "⥢" \lower #0.4 \fontsize #-3 "?⥢?" } "⥢" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 \concat { "⥢" \lower #0.4 \fontsize #-3 "?⥢?" } \raise #3.2 \concat { "j" \lower #0.4 \fontsize #-3 "èjè" } }8 \lcBarStart #22 #"fa" #2 "o" "o" \lcFaMax #3 \markup \overlay { \raise #6.4 "o" }16 \lcBarStop #21 ##f \lcBarStart #23 #"sol" #0 "j" "j" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "j" }16 |
+  \lcBarStop #17 ##f \lcBarStart #24 #"fa" #1 "u" "u" \lcFaMax #2 \markup \overlay { \raise #3.2 "u" }8 \lcBarStop #23 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "j" }8 \lcBarStart #25 #"sol" #1 "è" "è" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "è" }8. \lcBarStop #22 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16 \grace { \skip 8 } \lcBarStart #26 #"fa" #0 "é" "é" \lcBarStart #27 #"sol" #0 "à" "à" \lcFaMax #1 \markup \overlay { "é" \lcBand #"sol" #0 "à" }8. \lcBarStop #25 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "è" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "j" }8. \lcBarStart #28 #"sol" #1 "?" "?" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "?" }16 |
+  \lcBarStop #26 ##f \lcBarStart #29 #"fa" #0 "a" "a" \lcFaMax #1 "a"8 \lcBarStop #28 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "?" }8 \lcBarStop #24 ##f \lcBarStart #30 #"sol" #1 "m" "m" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "m" }16 \lcBarStop #27 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "à" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "u" }16 \grace { \skip 8 } \lcBarStop #29 ##f \lcBarStop #30 ##f \lcBarStart #31 #"fa" #0 "b" "b" \lcBarStart #32 #"fa" #1 "e" "e" \lcBarStart #33 #"sol" #0 "⥒" "⥒" \lcFaMax #2 \markup \overlay { "b" \lcBand #"sol" #0 "⥒" \raise #3.2 "e" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "o" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "è" }8. \lcBarStart #34 #"sol" #1 "j" "j" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "j" }16 |
+  \lcBarStop #31 ##f \lcBarStart #35 #"fa" #0 "p" "p" \lcFaMax #1 "p"8 \lcBarStop #34 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "j" }8 \lcBarStop #32 ##f \lcBarStart #36 #"sol" #1 "è" "è" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "è" }16 \lcBarStop #33 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥒" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "à" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "e" }16 \grace { \skip 8 } \lcBarStop #35 ##f \lcBarStop #36 ##f \lcBarStart #37 #"fa" #0 "⥣" "⥣" \lcBarStart #38 #"fa" #1 "i" "i" \lcBarStart #39 #"sol" #0 "u" "u" \lcFaMax #2 \markup \overlay { "⥣" \lcBand #"sol" #0 "u" \raise #3.2 "i" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "à" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "o" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "✕" }16 |
+  \grace { \lcBarStop #37 ##t \skip 8 } \lcBarStart #40 #"fa" #0 "ê" "ê" \lcFaMax #1 \markup \overlay { "ê" \lcBand #"sol" #1 "o" }4 \lcBarStop #38 ##f \lcBarStop #39 ##f \lcBarStart #41 #"sol" #1 "è" "è" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "e" \lcBand #"sol" #1 "è" }8 \lcBarStop #40 ##f \lcBarStart #42 #"fa" #0 "⥣" "⥣" \lcBarStart #43 #"sol" #0 "u" "u" \lcFaMax #1 \markup \overlay { "⥣" \lcBand #"sol" #0 "u" }16 \lcBarStop #41 ##f \lcBarStart #44 #"sol" #2 "j" "j" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #2 "j" }16 \lcBarStop #42 ##f \lcBarStart #45 #"fa" #1 "p" "p" \lcFaMax #2 \markup \overlay { \raise #3.2 "p" }8 \lcBarStop #43 ##f \lcBarStart #46 #"sol" #0 "e" "e" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "e" }8 \lcBarStart #47 #"fa" #0 "✕" "✕" \lcBarStart #48 #"sol" #1 "⥒" "⥒" \lcFaMax #1 \markup \overlay { "✕" \lcBand #"sol" #1 "⥒" }8 \lcBarStop #44 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #2 "j" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #2 "è" }16 |
+  \grace { \lcBarStop #45 ##t \lcBarStop #46 ##t \lcBarStop #47 ##t \lcBarStop #48 ##t \skip 8 } \lcBarStart #49 #"fa" #0 "⥣" "⥣" \lcBarStart #50 #"sol" #0 "u" "u" \lcBarStart #51 #"sol" #1 "à" "à" \lcBarStart #52 #"sol" #2 "j" "j" \lcFaMax #1 \markup \overlay { "⥣" \lcBand #"sol" #0 "u" \lcBand #"sol" #1 "à" \lcBand #"sol" #2 "j" }8. \lcFaMax #2 \markup \overlay { \raise #3.2 "p" }16 \lcFaMax #2 \markup \overlay { \raise #3.2 "a" }8. \lcFaMax #2 \markup \overlay { \raise #3.2 "⥘" }16 \lcBarStop #50 ##f \lcBarStop #51 ##f \lcBarStop #52 ##f \lcBarStart #53 #"fa" #1 "i" "i" \lcFaMax #2 \markup \overlay { \raise #3.2 "i" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "d" }8. \lcBarStart #54 #"sol" #1 "t" "t" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "t" }16 |
+  \lcBarStop #49 ##f \lcBarStop #53 ##f \lcBarStart #55 #"fa" #0 "✕" "✕" \lcBarStart #56 #"fa" #1 "u" "u" \lcFaMax #2 \markup \overlay { "✕" \lcBand #"sol" #0 "o" \raise #3.2 "u" }8. \lcBarStop #54 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "d" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "t" }16 \grace { \skip 8 } \lcBarStop #55 ##f \lcBarStop #56 ##f \lcBarStart #57 #"fa" #0 "a" "a" \lcBarStart #58 #"fa" #1 "u" "u" \lcBarStart #59 #"fa" #2 "à" "à" \lcFaMax #3 \markup \overlay { "a" \lcBand #"sol" #0 "m" \raise #3.2 "u" \raise #6.4 "à" }8 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "m" }16 \grace { \skip 8 } \lcBarStop #58 ##f \lcBarStop #59 ##f \lcBarStart #60 #"sol" #0 "?" "?" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 "?" \raise #3.2 "⥒" }8 \lcBarStart #61 #"fa" #1 "u" "u" \lcFaMax #2 \markup \overlay { \raise #3.2 "u" }16 \lcBarStop #60 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 |
+  \grace { \lcBarStop #57 ##t \lcBarStop #61 ##t \skip 8 } \lcBarStart #62 #"fa" #1 "e" "e" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 "d" \raise #3.2 "e" }4 \grace { \skip 8 } \lcBarStart #63 #"sol" #0 "?" "?" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" }8 \lcFaMax #1 "a"8 \lcBarStop #63 ##f \lcBarStart #64 #"fa" #0 "b" "b" \lcFaMax #1 "b"8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "v" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "t" }8 \lcBarStop #62 ##f \lcFaMax #2 \markup \overlay { \raise #3.2 "⏚" }16 \lcBarStart #65 #"sol" #1 "r" "r" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "r" }16 |
+  \lcBarStop #64 ##f \lcBarStart #66 #"fa" #0 "y" "y" \lcBarStart #67 #"fa" #1 "." "." \lcFaMax #2 \markup \overlay { "y" \lcBand #"sol" #0 "j" \raise #3.2 "." }8. \lcBarStop #65 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "v" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "t" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "r" }16 \grace { \skip 8 } \lcBarStop #66 ##f \lcBarStop #67 ##f \lcBarStart #68 #"fa" #0 "⥘" "⥘" \lcBarStart #69 #"fa" #1 "." "." \lcBarStart #70 #"fa" #2 "o" "o" \lcFaMax #3 \markup \overlay { "⥘" \lcBand #"sol" #0 "⥥" \raise #3.2 "." \raise #6.4 "o" }8. \grace { \skip 8 } \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "z" }16 \lcBarStop #69 ##f \lcBarStop #70 ##f \lcBarStart #71 #"sol" #0 \markup \concat { "z" \lower #0.4 \fontsize #-3 "lzl" } "z" \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 \concat { "z" \lower #0.4 \fontsize #-3 "lzl" } \raise #3.2 "à" }8 \lcBarStart #72 #"fa" #1 "." "." \lcFaMax #2 \markup \overlay { \raise #3.2 "." }16 \lcBarStop #71 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "r" }16 |
+  \lcBarStop #68 ##f \lcBarStop #72 ##f \lcBarStart #73 #"fa" #0 "u" "u" \lcFaMax #1 \markup \overlay { "u" \lcBand #"sol" #0 \concat { "r" \lower #0.4 \fontsize #-3 "xrx" } }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "v" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }8 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "v" }32 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "x" }32 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "r" }32 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "l" }32 \grace { \skip 8 } \lcBarStart #74 #"sol" #0 "r" "r" \lcBarStart #75 #"sol" #1 "z" "z" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "r" \lcBand #"sol" #1 "z" }8. \lcBarStop #73 ##f \lcFaMax #1 "a"16 \lcFaMax #1 "⥘"8. \lcBarStop #75 ##f \lcFaMax #1 \markup \overlay { "i" \lcBand #"sol" #1 "z" }16 |
+  \lcBarStop #74 ##f \lcBarStart #76 #"fa" #0 "b" "b" \lcBarStart #77 #"sol" #0 "?" "?" \lcBarStart #78 #"sol" #1 "d" "d" \lcBarStart #79 #"sol" #2 "r" "r" \lcBarStart #80 #"sol" #3 "z" "z" \lcFaMax #1 \markup \overlay { "b" \lcBand #"sol" #0 "?" \lcBand #"sol" #1 "d" \lcBand #"sol" #2 "r" \lcBand #"sol" #3 "z" }4 \lcBarStart #81 #"fa" #1 "e" "e" \lcFaMax #2 \markup \overlay { \raise #3.2 "e" }8 \lcBarStop #77 ##f \lcBarStop #78 ##f \lcBarStop #79 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "⏚" }16 \lcBarStop #80 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "l" }16 \lcBarStart #82 #"sol" #0 "?" "?" \lcBarStart #83 #"sol" #1 "d" "d" \lcBarStart #84 #"sol" #2 "l" "l" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" \lcBand #"sol" #1 "d" \lcBand #"sol" #2 "l" }8 \lcBarStop #81 ##f \lcFaMax #2 \markup \overlay { \raise #3.2 "⏚" }16 \lcBarStop #76 ##f \lcFaMax #1 "✕"16 \lcFaMax #1 "a"8. \lcBarStop #84 ##f \lcFaMax #1 \markup \overlay { "⥘" \lcBand #"sol" #2 "l" }16 |
+  \lcBarStop #82 ##f \lcBarStop #83 ##f \lcBarStart #85 #"fa" #0 "⥣" "⥣" \lcBarStart #86 #"sol" #0 "?" "?" \lcBarStart #87 #"sol" #1 "⥢" "⥢" \lcBarStart #88 #"sol" #2 "x" "x" \lcBarStart #89 #"sol" #3 "l" "l" \lcFaMax #1 \markup \overlay { "⥣" \lcBand #"sol" #0 "?" \lcBand #"sol" #1 "⥢" \lcBand #"sol" #2 "x" \lcBand #"sol" #3 "l" }8 \lcBarStart #90 #"fa" #1 "i" "i" \lcFaMax #2 \markup \overlay { \raise #3.2 "i" }16 \lcBarStop #86 ##f \lcBarStop #87 ##f \lcBarStop #88 ##f \lcBarStop #89 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "c" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "z" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "l" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "r" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "x" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" \lcBand #"sol" #1 "j" \lcBand #"sol" #2 "⥢" \lcBand #"sol" #3 "r" }8. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "t" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "d" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "j" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16*2/3 \lcBarStart #91 #"sol" #0 "o" "o" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16*2/3 |
+  \lcBarStop #85 ##f \lcBarStop #90 ##f \lcBarStart #92 #"fa" #1 "e" "e" \lcBarStart #93 #"sol" #1 "è" "è" \lcBarStart #94 #"sol" #2 "d" "d" \lcFaMax #2 \markup \overlay { \raise #3.2 "e" \lcBand #"sol" #1 "è" \lcBand #"sol" #2 "d" }8 \lcBarStart #95 #"fa" #0 "b" "b" \lcFaMax #1 "b"16 \lcBarStop #91 ##f \lcBarStop #93 ##f \lcBarStop #94 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "⥢" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "?" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "j" }16 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16 \lcBarStart #96 #"sol" #0 "o" "o" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16 \lcBarStop #92 ##f \lcBarStop #95 ##f \lcBarStart #97 #"sol" #1 "j" "j" \lcFaMax #1 \markup \overlay { "u" \lcBand #"sol" #1 "j" }8. \lcFaMax #1 "e"32 \lcFaMax #1 "i"32 \lcFaMax #1 "⥘"16 \lcFaMax #1 "a"16 \lcFaMax #1 "p"16 \lcFaMax #1 "ê"16 |
+  \lcBarStart #98 #"fa" #1 "é" "é" \lcFaMax #2 \markup \overlay { \raise #3.2 "é" }4. \lcBarStop #96 ##f \lcBarStop #97 ##f \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16*2/3 \lcBarStart #99 #"fa" #0 "✕" "✕" \lcFaMax #1 \markup \overlay { "✕" \lcBand #"sol" #0 "q" \lcBand #"sol" #1 \concat { "j" \lower #0.4 \fontsize #-3 "èjè" } }4. \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "o" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "è" }16*2/3 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "q" }16*2/3 |
+  \grace { \lcBarStop #98 ##t \lcBarStop #99 ##t \skip 8 } \lcBarStart #100 #"fa" #0 "↹" "↹" \lcBarStart #101 #"sol" #2 "o" "o" \lcFaMax #1 \markup \overlay { "↹" \lcBand #"sol" #2 "o" }8 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "e" }8 \lcFaMax #0 \markup \overlay { \lcBand #"sol" #0 "i" }8 \lcBarStart #102 #"sol" #1 "u" "u" \lcFaMax #0 \markup \overlay { \lcBand #"sol" #1 "u" }8 \lcFaMax #2 \markup \overlay { \lcBand #"sol" #0 "i" \raise #3.2 "a" }2 \lcBarStop #100 ##f \lcBarStop #101 ##f \lcBarStop #102 ##f |
 }
 
 \score {

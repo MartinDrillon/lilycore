@@ -22,3 +22,7 @@ Points reportés pour les prochaines itérations, par ordre de priorité.
 7. **Enharmoniques** : distinction éventuelle à l'affichage (les hauteurs sont
    aujourd'hui unifiées par demi-ton MIDI).
 8. **Frescobaldi** : intégration éventuelle comme outil externe ou raccourci.
+9. **Cosmétique du sélecteur intégré** : en mode dossier, le message d'état
+   affiche « N dossier(s), 0 fichier(s). » alors que les fichiers ne sont pas
+   listés dans ce mode ; harmoniser le libellé ou le compteur (point non
+   bloquant signalé lors de la validation N1 du 2026-12-26).
