@@ -5305,6 +5305,98 @@ def test_rythme_desactive_propre_nettoyage_et_idempotence(
 
 
 @besoin_lilypond
+def test_rythme_bi_bande_nettoyage_lcBiBande_et_idempotence(
+    tmp_path: Path,
+) -> None:
+    source = r'''\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff = "haut" {
+      \clef treble
+      \time 4/4
+      c'4 d'4 e'4 f'4 |
+    }
+    \new Staff = "bas" {
+      \clef bass
+      \time 4/4
+      c4 d4 e4 f4 |
+    }
+  >>
+  \layout { }
+}
+'''
+    regles = _ecrire_regles_synthetiques(tmp_path)
+    fichier_src = tmp_path / "bi_bande.ly"
+    fichier_src.write_text(source, encoding="utf-8")
+
+    sortie_off = tmp_path / "bi_bande-off-lilycore.ly"
+    res_off = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie_off,
+        compiler=True,
+        rythme=False,
+    )
+    assert res_off.code == 0, res_off.erreur or res_off.rapport
+    assert res_off.compilation is not None and res_off.compilation.ok
+    texte_off = sortie_off.read_text(encoding="utf-8")
+    for interdit in (
+        "\\lcBiBande",
+        "lcBiBande",
+        "\\lcFaMax",
+        "lcBand",
+        "lc-rhythm-sep",
+        "lc-rhythm-lyric-stencil",
+        "lc-rhythm-lyric-after-line-breaking",
+        "lc-lyric-annotations-engraver",
+        gp.MARQUEUR_ANNOTATIONS_DEBUT,
+        gp.MARQUEUR_ANNOTATIONS_FIN,
+    ):
+        assert interdit not in texte_off
+
+    sortie_on = tmp_path / "bi_bande-on-lilycore.ly"
+    res_on = gp.traiter_fichier(
+        fichier_src,
+        regles_path=regles,
+        sortie_path=sortie_on,
+        compiler=True,
+        rythme=True,
+    )
+    assert res_on.code == 0, res_on.erreur or res_on.rapport
+    assert res_on.compilation is not None and res_on.compilation.ok
+    texte_on = sortie_on.read_text(encoding="utf-8")
+    assert texte_on.count("\\lcBiBande") == 1
+    assert "\\lcFaMax #" in texte_on
+    assert '\\lcBand #"sol"' in texte_on
+    assert "lc-rhythm-lyric-after-line-breaking" in texte_on
+
+    # Retour ON -> OFF : nettoyage complet, y compris \lcBiBande, et sortie
+    # identique octet par octet à une génération OFF directe.
+    sortie_nettoyee = tmp_path / "bi_bande-nettoyee-lilycore.ly"
+    res_net = gp.traiter_fichier(
+        sortie_on,
+        regles_path=regles,
+        sortie_path=sortie_nettoyee,
+        compiler=True,
+        rythme=False,
+    )
+    assert res_net.code == 0, res_net.erreur or res_net.rapport
+    assert sortie_nettoyee.read_text(encoding="utf-8") == texte_off
+
+    # Idempotence stricte ON -> ON octet par octet.
+    sortie_on_2 = tmp_path / "bi_bande-on-2-lilycore.ly"
+    res_on_2 = gp.traiter_fichier(
+        sortie_on,
+        regles_path=regles,
+        sortie_path=sortie_on_2,
+        compiler=True,
+        rythme=True,
+    )
+    assert res_on_2.code == 0, res_on_2.erreur or res_on_2.rapport
+    assert sortie_on_2.read_text(encoding="utf-8") == texte_on
+
+
+@besoin_lilypond
 def test_rythme_compile_polyphonie_et_attaques_intermediaires(
     tmp_path: Path,
 ) -> None:

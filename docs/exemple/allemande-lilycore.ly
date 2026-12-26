@@ -405,7 +405,7 @@ global = {
           (separator-enabled #f)
           (pending-fa-max #f))
       (define (ensure-separator! trans)
-        ;; Le spanner n'est cree que si le score bi-bande a emis \lcBiBande :
+        ;; Le spanner n'est cree que si le score bi-bande a emis lcBiBande :
         ;; en mono-bande aucune separateur n'est tracee.
         (when (and separator-enabled (not (ly:grob? separator)))
           (let ((sp (ly:engraver-make-spanner trans 'HorizontalBracket '())))
