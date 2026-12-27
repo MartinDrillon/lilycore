@@ -41,6 +41,8 @@ LC_INK_ABOVE = 2.0
 LC_INK_BELOW = 0.85
 # Espace vertical supplémentaire à la frontière des bandes fa/sol.
 SEP_RYTHME_GAP = 1.4
+# Couleur bordeaux foncé des symboles de clef alternative (avec exposant).
+COULEUR_CLEF_ALTERNEE = "rgb-color 0.42 0.06 0.10"
 
 _RE_BLOC_ANNOTATIONS = re.compile(
     r"(?m)^"
@@ -83,6 +85,10 @@ class ItemGroupe:
     principal: str
     suite: str | None
     notes: tuple[Any, ...]
+    # Symbole de la clef opposée (``fa``↔``sol``) rendu en exposant coloré
+    # lorsque la note suit une règle ``ClefFa``/``ClefSol`` et que l'autre
+    # clef possède aussi un symbole (option ``symboles_clef`` active).
+    autre_clef: str | None = None
 
     @property
     def bande(self) -> str:
@@ -220,16 +226,40 @@ def formater_y_piste(y_piste: int | Fraction) -> str:
     return _formater_decimal(Fraction(y_piste) * _DY_RYTHME_FRACTION)
 
 
+def expression_symbole_autre_clef(
+    principal: str,
+    autre_clef: str,
+    citer_parole: Callable[[str], str],
+) -> str:
+    """Expression markup colorée : symbole principal + autre clef en exposant.
+
+    Renvoie une expression utilisable à l'intérieur d'un bloc ``\\markup``
+    (sans préfixe ``\\markup``), par exemple
+    ``\\with-color #(rgb-color 0.42 0.06 0.10) \\concat { "u" \\super "k" }``.
+    """
+
+    return (
+        f"\\with-color #({COULEUR_CLEF_ALTERNEE}) \\concat {{ "
+        f"{citer_parole(principal)} \\super {citer_parole(autre_clef)} }}"
+    )
+
+
 def _expression_markup_item(
     item: ItemGroupe, citer_parole: Callable[[str], str]
 ) -> str:
     """Markup de l'item utilisable tel quel dans un bloc ``\\markup``."""
 
+    if item.autre_clef is None:
+        principal = citer_parole(item.principal)
+    else:
+        principal = expression_symbole_autre_clef(
+            item.principal, item.autre_clef, citer_parole
+        )
     if item.suite is None:
-        return citer_parole(item.principal)
+        return principal
     return (
         "\\concat { "
-        + citer_parole(item.principal)
+        + principal
         + " \\lower #0.4 \\fontsize #-3 "
         + citer_parole(item.suite)
         + " }"
@@ -242,7 +272,7 @@ def _markup_item_complet(
     """Argument ``markup`` complet transmis à ``\\lcBarStart``."""
 
     expression = _expression_markup_item(item, citer_parole)
-    if item.suite is None:
+    if item.suite is None and item.autre_clef is None:
         return expression
     return "\\markup " + expression
 
@@ -250,9 +280,13 @@ def _markup_item_complet(
 def _markup_rappel(
     item: ItemGroupe, citer_parole: Callable[[str], str]
 ) -> str:
-    """Symbole principal seul (sans exposant d'ornement) pour le rappel."""
+    """Symbole principal (sans exposant d'ornement) pour le rappel."""
 
-    return citer_parole(item.principal)
+    if item.autre_clef is None:
+        return citer_parole(item.principal)
+    return "\\markup " + expression_symbole_autre_clef(
+        item.principal, item.autre_clef, citer_parole
+    )
 
 
 def formater_attaque_rythme(
@@ -283,6 +317,7 @@ def formater_attaque_rythme(
         and pistes
         and pistes[0] == 0
         and items[0].suite is None
+        and items[0].autre_clef is None
         and bandes[0] == "fa"
     ):
         return citer_parole(items[0].principal)

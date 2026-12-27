@@ -373,6 +373,7 @@ def test_fenetre_execution_succes(racine_tk, tmp_path: Path) -> None:
     assert options["agrements"] is True
     assert options["use_cache"] is False
     assert options["rythme"] is True
+    assert options["symboles_clef"] is True
 
     iid = fenetre._iid_pour(fichier)
     assert fenetre.tableau.item(iid, "values")[2] == "OK"
@@ -474,6 +475,7 @@ def test_fenetre_option_regles_par_defaut(racine_tk) -> None:
     assert Path(fenetre.regles_var.get()).exists()
     assert fenetre.inverser_armure_var.get() is True
     assert fenetre.rythme_var.get() is True
+    assert fenetre.symboles_clef_var.get() is True
     assert not hasattr(fenetre, "liaisons_var")
     assert "LilyPond" in fenetre.statut_var.get()
 
@@ -497,7 +499,35 @@ def test_fenetre_libelle_option_rythme(racine_tk) -> None:
     )
     textes = _textes_widgets(racine_tk)
     assert "Indications rythmiques (pistes et barres)" in textes
+    assert "Symboles de clef colorés (autre clef en exposant)" in textes
     assert "Liaisons de tenue (crochets)" not in textes
+
+
+def test_fenetre_symboles_clef_option_transmise(
+    racine_tk, tmp_path: Path
+) -> None:
+    fichier = _ecrire_partition(tmp_path / "a.ly")
+    faux = FauxExecuteur()
+    fenetre = ip.FenetreLilycore(
+        racine_tk,
+        chemins_initiaux=[fichier],
+        executer_fichier=faux,
+        binaire_lilypond=None,
+    )
+    assert fenetre.symboles_clef_var.get() is True
+
+    fenetre.lancer()
+    _attendre_fin(fenetre, racine_tk)
+    assert faux.appels
+    _, options = faux.appels[-1]
+    assert options["symboles_clef"] is True
+
+    fenetre.symboles_clef_var.set(False)
+    fenetre.lancer()
+    _attendre_fin(fenetre, racine_tk)
+    assert len(faux.appels) == 2
+    _, options = faux.appels[-1]
+    assert options["symboles_clef"] is False
 
 
 def test_fenetre_inverser_armure_option_transmise(
@@ -754,6 +784,7 @@ def test_fenetre_execution_sans_lilypond_path(racine_tk, tmp_path: Path) -> None
         "ornements",
         "inverser_armure",
         "rythme",
+        "symboles_clef",
     }
 
 

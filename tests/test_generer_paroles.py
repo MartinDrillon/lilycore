@@ -853,7 +853,11 @@ def test_reference_premieres_32_attaques(
     assert extraites == list(MIDIS_32_PREMIERES_ATTAQUES)
 
     evenements, fin = gp.construire_evenements(
-        extraction_reference, regles_reference, ornements=False, rythme=False
+        extraction_reference,
+        regles_reference,
+        ornements=False,
+        rythme=False,
+        symboles_clef=False,
     )
     attaques = [e.parole for e in evenements if e.est_attaque]
     attendu = [
@@ -870,7 +874,11 @@ def test_reference_allemande_trilles(
     extraction_reference: gp.Extraction, regles_reference: gp.Regles
 ) -> None:
     evenements, _ = gp.construire_evenements(
-        extraction_reference, regles_reference, ornements=True, rythme=False
+        extraction_reference,
+        regles_reference,
+        ornements=True,
+        rythme=False,
+        symboles_clef=False,
     )
     paroles = [e.parole for e in evenements if e.est_attaque]
 
@@ -1052,6 +1060,7 @@ def _generer_et_compiler(
     agrements: bool = False,
     inverser_armure: bool = True,
     rythme: bool = True,
+    symboles_clef: bool = True,
 ) -> tuple[gp.Extraction, list[gp.Evenement], gp.Compilation, str, str]:
     source = tmp_path / f"{nom}.ly"
     source.write_text(source_texte, encoding="utf-8")
@@ -1065,6 +1074,7 @@ def _generer_et_compiler(
         agrements=agrements,
         inverser_armure=inverser_armure,
         rythme=rythme,
+        symboles_clef=symboles_clef,
     )
     bloc = gp.rendre_paroles(evenements, extraction, "parolesAuto")
     sortie = gp.generer_lilycore(
@@ -3415,6 +3425,7 @@ def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
         SOURCE_CHANGEMENT_ARMURE,
         regles_path=REGLES,
         inverser_armure=True,
+        symboles_clef=False,
     )
     _, _, compilation_brute, bloc_brut, _ = _generer_et_compiler(
         tmp_path,
@@ -3422,6 +3433,7 @@ def test_inversion_changement_armure_en_cours(tmp_path: Path) -> None:
         SOURCE_CHANGEMENT_ARMURE,
         regles_path=REGLES,
         inverser_armure=False,
+        symboles_clef=False,
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
@@ -3928,6 +3940,234 @@ def test_groupe_multi_clefs_ordre_global_grave_aigu() -> None:
     assert gp.formater_groupe(notes, regles) == gp.citer_parole("(gFF2SS2)")
 
 
+def test_symboles_clef_couleur_et_exposant_dans_les_deux_sens(
+    tmp_path: Path,
+) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "groupe_debut = (",
+            "groupe_fin   = )",
+            "ordre_groupe = grave_aigu",
+            "repli        = ✕",
+            "la3     = g",
+            "ClefFa la3 = u",
+            "ClefSol la3 = k",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+    la3_fa = note(57, 5, -1, clef="fa")
+    la3_sol = note(57, 5, -1, clef="sol")
+    la3_generique = note(57, 5, -1, clef="")
+
+    couleur = "rgb-color 0.42 0.06 0.10"
+    assert gp.formater_groupe([la3_fa], regles) == (
+        f'\\markup \\with-color #({couleur}) \\concat {{ "u" \\super "k" }}'
+    )
+    assert gp.formater_groupe([la3_sol], regles) == (
+        f'\\markup \\with-color #({couleur}) \\concat {{ "k" \\super "u" }}'
+    )
+    # Symbole générique (aucune règle de clef) : rendu inchangé.
+    assert gp.formater_groupe([la3_generique], regles) == gp.citer_parole("g")
+    # Option désactivée : sortie strictement identique au rendu historique.
+    assert gp.formater_groupe([la3_fa], regles, symboles_clef=False) == '"u"'
+    assert gp.formater_groupe([la3_sol], regles, symboles_clef=False) == '"k"'
+    assert (
+        gp.formater_groupe([la3_generique], regles, symboles_clef=False)
+        == gp.citer_parole("g")
+    )
+    # Note d'agrément colorée : markup coloré conservé dans l'exposant bas.
+    grace_fa = note(57, 5, -1, clef="fa", grace=Fraction(-1, 8))
+    assert gp._syllabe_agrement([grace_fa], regles) == (
+        f"\\markup {{ \\lower #0.4 \\fontsize #-3 "
+        f'\\with-color #({couleur}) \\concat {{ "u" \\super "k" }} }}'
+    )
+    assert gp._syllabe_agrement([grace_fa], regles, symboles_clef=False) == (
+        '\\markup { \\lower #0.4 \\fontsize #-3 "u" }'
+    )
+
+
+def test_symboles_clef_autre_clef_absente_reste_inchangee(
+    tmp_path: Path,
+) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        ["repli = ✕", "ClefFa do4 = F", "do4 = G"],
+    )
+    regles = gp.charger_regles(fichier)
+    do4 = note(60, 0, 0, clef="fa")
+    # ClefSol ne définit pas do4 : ni couleur ni exposant.
+    assert gp.formater_groupe([do4], regles) == '"F"'
+    # Clef d'ut : règle générique uniquement, jamais colorée.
+    assert gp.formater_groupe([note(60, 0, 0, clef="")], regles) == '"G"'
+
+
+def test_symboles_clef_groupe_et_ornement(tmp_path: Path) -> None:
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "groupe_debut = (",
+            "groupe_fin   = )",
+            "ordre_groupe = grave_aigu",
+            "repli        = ✕",
+            "ornement.trill = +1 | 0 +1 0",
+            "la3     = g",
+            "ClefFa la3 = u",
+            "ClefSol la3 = k",
+            "ClefFa do4 = à",
+            "ClefSol do4 = f",
+            "ClefFa ré4 = U",
+            "ClefSol ré4 = H",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+    do4_fa = note(60, 0, 0, clef="fa")
+    do4_fa.ornements = ("trill",)
+    la3_fa = note(57, 5, -1, clef="fa")
+    do4_sol = note(60, 0, 0, clef="sol")
+    couleur = "rgb-color 0.42 0.06 0.10"
+    expr_la = (
+        f'\\with-color #({couleur}) \\concat {{ "u" \\super "k" }}'
+    )
+    expr_do = (
+        f'\\with-color #({couleur}) \\concat {{ "f" \\super "à" }}'
+    )
+    assert gp.formater_groupe([la3_fa, do4_sol], regles) == (
+        '\\markup \\concat { "(" ' + expr_la + " " + expr_do + ' ")" }'
+    )
+    # Ornement : le principal coloré/exposant reste suivi de la suite abaissée.
+    assert gp.formater_groupe([do4_fa], regles) == (
+        f'\\markup \\concat {{ \\with-color #({couleur}) '
+        '\\concat { "U" \\super "H" } '
+        '\\lower #0.4 \\fontsize #-3 "àUà" }'
+    )
+    assert gp.formater_groupe(
+        [la3_fa, do4_sol], regles, symboles_clef=False
+    ) == gp.citer_parole("(uf)")
+
+
+def test_symboles_clef_mode_rythme_et_evenements(tmp_path: Path) -> None:
+    import annotations_paroles as ap
+
+    fichier = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "groupe_debut = (",
+            "groupe_fin   = )",
+            "ordre_groupe = grave_aigu",
+            "repli        = ✕",
+            "la3     = g",
+            "ClefFa la3 = u",
+            "ClefSol la3 = k",
+        ],
+    )
+    regles = gp.charger_regles(fichier)
+    couleur = "rgb-color 0.42 0.06 0.10"
+    la3_fa = note(57, 5, -1, clef="fa")
+    item = gp.ItemGroupe(57, "u", None, (la3_fa,), autre_clef="k")
+    assert ap.formater_attaque_rythme([item], [0], gp.citer_parole) == (
+        f'\\markup \\overlay {{ \\with-color #({couleur}) '
+        '\\concat { "u" \\super "k" } }'
+    )
+    assert ap.formater_attaque_rythme(
+        [gp.ItemGroupe(57, "u", None, (la3_fa,))], [0], gp.citer_parole
+    ) == '"u"'
+
+    extraction = gp.Extraction(
+        version="2.26.0",
+        end=Fraction(1),
+        barres=[],
+        notes=[la3_fa],
+        attaques=[gp.Attaque(moment=Fraction(0), notes=[la3_fa])],
+    )
+    actifs, _ = gp.construire_evenements(
+        extraction, regles, rythme=True, symboles_clef=True
+    )
+    inactifs, _ = gp.construire_evenements(
+        extraction, regles, rythme=True, symboles_clef=False
+    )
+    parole_active = next(e.parole for e in actifs if e.est_attaque)
+    parole_inactive = next(e.parole for e in inactifs if e.est_attaque)
+    assert "\\super" in parole_active and couleur in parole_active
+    assert parole_inactive == '"u"'
+    assert "\\super" not in next(e.texte for e in inactifs if e.est_attaque)
+
+
+def test_cli_option_symboles_clef_defaut_et_desactivation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    partition = tmp_path / "demo.ly"
+    partition.write_text('\\version "2.26.0"\n', encoding="utf-8")
+    appels: list[dict] = []
+
+    def faux_executer(**kwargs):
+        appels.append(kwargs)
+        return 0
+
+    monkeypatch.setattr(gp, "executer", faux_executer)
+    assert gp.main([str(partition)]) == 0
+    assert appels[-1]["symboles_clef"] is True
+    assert gp.main([str(partition), "--no-symboles-clef"]) == 0
+    assert appels[-1]["symboles_clef"] is False
+    assert gp.main([str(partition), "--symboles-clef"]) == 0
+    assert appels[-1]["symboles_clef"] is True
+
+
+SOURCE_SYMBOLES_CLEF = r"""\version "2.26.0"
+\score {
+  \new PianoStaff <<
+    \new Staff { \clef treble \time 4/4 c'1 | }
+    \new Staff { \clef bass \time 4/4 c2 c4 c4 | }
+  >>
+  \layout {}
+}
+"""
+
+
+@besoin_lilypond
+def test_symboles_clef_compilation_classique_et_rythme(
+    tmp_path: Path,
+) -> None:
+    regles = _ecrire_regles_clefs(
+        tmp_path,
+        [
+            "groupe_debut = (",
+            "groupe_fin   = )",
+            "ordre_groupe = grave_aigu",
+            "repli        = ?{note}",
+            "ornement.trill = +1 | 0 +1 0",
+            "ClefFa do3 = l",
+            "ClefSol do3 = k",
+            "ClefFa do4 = f",
+            "ClefSol do4 = s",
+        ],
+    )
+    for nom, rythme in (("classique", False), ("rythme", True)):
+        _, _, compilation, bloc, _ = _generer_et_compiler(
+            tmp_path,
+            f"symboles_{nom}",
+            SOURCE_SYMBOLES_CLEF,
+            regles_path=regles,
+            rythme=rythme,
+        )
+        assert compilation.ok, compilation.sortie
+        assert not compilation.barcheck
+        assert "\\super" in bloc
+        assert "rgb-color 0.42 0.06 0.10" in bloc
+    _, _, compilation_off, bloc_off, _ = _generer_et_compiler(
+        tmp_path,
+        "symboles_desactives",
+        SOURCE_SYMBOLES_CLEF,
+        regles_path=regles,
+        rythme=True,
+        symboles_clef=False,
+    )
+    assert compilation_off.ok, compilation_off.sortie
+    assert "\\super" not in bloc_off
+    assert "rgb-color" not in bloc_off
+
+
 def test_parser_tsv_colonne_clef_et_retrocompatibilite() -> None:
     champ_clef = ["clefs.F", "clefs.G", "clefs.C", ""]
     for glyphe, attendu in zip(champ_clef, ["fa", "sol", "", ""]):
@@ -4146,6 +4386,7 @@ def test_integration_clefs_pianostaff_et_change_staff(tmp_path: Path) -> None:
         "clefs",
         SOURCE_CLEFS_INTEGRATION,
         regles_path=regles,
+        symboles_clef=False,
     )
     assert compilation.ok, compilation.sortie
     assert not compilation.barcheck
@@ -4180,7 +4421,10 @@ def test_integration_clefs_pianostaff_et_change_staff(tmp_path: Path) -> None:
     # Paroles : chaque clef active utilise son propre symbole (prioritaire),
     # vérifié dans le rendu classique (rythme désactivé) pour les groupes.
     evenements_classique, _ = gp.construire_evenements(
-        extraction, gp.charger_regles(regles), rythme=False
+        extraction,
+        gp.charger_regles(regles),
+        rythme=False,
+        symboles_clef=False,
     )
     bloc_classique = gp.rendre_paroles(evenements_classique, extraction)
     assert gp.citer_parole("(?cS)") in bloc_classique  # do4 en clef de sol
@@ -6239,8 +6483,10 @@ def test_prelude2_bandes_et_separatrice_svg(tmp_path: Path) -> None:
             y_bas, taille_bas = min(en_dessous)
             # En SVG, y croît vers le bas : la bande sol est au-dessus, la
             # bande fa en dessous ; la séparatrice reste hors des deux encres.
-            assert sep_y - (y_haut + taille_haut * ratio_bas) >= 0.5
-            assert (y_bas - taille_bas * ratio_haut) - sep_y >= 0.5
+            # Les exposants \super des symboles de clef colorés étendent un peu
+            # l'encre vers la séparatrice : marge résiduelle conservée >= 0,25.
+            assert sep_y - (y_haut + taille_haut * ratio_bas) >= 0.25
+            assert (y_bas - taille_bas * ratio_haut) - sep_y >= 0.25
 
 
 @besoin_lilypond

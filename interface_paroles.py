@@ -1061,6 +1061,7 @@ class FenetreLilycore:
         self.agrements_var = tk.BooleanVar(master=root, value=False)
         self.inverser_armure_var = tk.BooleanVar(master=root, value=True)
         self.rythme_var = tk.BooleanVar(master=root, value=True)
+        self.symboles_clef_var = tk.BooleanVar(master=root, value=True)
         self.compiler_var = tk.BooleanVar(master=root, value=True)
         self.cache_var = tk.BooleanVar(master=root, value=True)
         self.regles_var = tk.StringVar(
@@ -1219,6 +1220,10 @@ class FenetreLilycore:
         for colonne, (texte, variable) in enumerate(
             [
                 ("Indications rythmiques (pistes et barres)", self.rythme_var),
+                (
+                    "Symboles de clef colorés (autre clef en exposant)",
+                    self.symboles_clef_var,
+                ),
             ]
         ):
             ttk.Checkbutton(
@@ -1653,6 +1658,8 @@ class FenetreLilycore:
             )
         if self._executeur_accepte_parametre("rythme"):
             options["rythme"] = bool(self.rythme_var.get())
+        if self._executeur_accepte_parametre("symboles_clef"):
+            options["symboles_clef"] = bool(self.symboles_clef_var.get())
         # Les objets tkinter (Variables, widgets) ne doivent être finalisés que
         # sur le thread Tk : un ramassage de cycles déclenché par le thread de
         # travail appellerait Tcl hors thread et peut corrompre le processus.

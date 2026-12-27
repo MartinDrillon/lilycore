@@ -20,6 +20,12 @@ CLI `--lilypond`, plus de paramètre `lilypond_path`, plus de sélecteur
 `resoudre_convert_ly()` et sert à la migration automatique des partitions
 anciennes (voir « Migration automatique `convert-ly` » ci-dessous).
 
+Validation N1 des symboles de clef au 2026-12-27 : `pytest lilypond/tests/` →
+**304 passed, 2 skipped**, avec **3 échecs préexistants** liés à `regles.txt`
+(fichier non modifié). Compilation LilyPond 2.26.0 réelle validée en modes
+classique et rythme ; avec l’option désactivée, la sortie est identique à HEAD.
+Aucun test humain requis.
+
 Validation N1 du correctif des bandes `fa`/`sol` et de la séparatrice au
 2026-12-26 : `pytest lilypond/tests/` → **297 passed, 2 skipped**, avec
 **3 échecs préexistants hors périmètre** dus à des changements antérieurs de
@@ -131,7 +137,8 @@ bibliothèque standard hors extra optionnel `tkinterdnd2` sous Linux) :
 - tableau des partitions avec statut, cases d'options (« Inclure les
   sous-dossiers », « Ornements baroques », « Notes d'agrément »,
   « Inverser selon l'armure » — cochée par défaut, « Indications
-  rythmiques (pistes et barres) » — cochée par défaut, « Compiler en PDF »,
+  rythmiques (pistes et barres) » — cochée par défaut, « Symboles de clef
+  colorés (autre clef en exposant) » — cochée par défaut, « Compiler en PDF »,
   « Utiliser le cache »), sélecteur du fichier de règles avec boutons
   « Parcourir… » / « Ouvrir » ; ce sélecteur de règles conserve
   `filedialog.askopenfilename`, hors du `DialogueSelection` intégré ;
@@ -256,6 +263,7 @@ Options CLI réelles :
 | `--ornements` / `--no-ornements` | applique les règles `ornement.<nom>` de `regles.txt` (voir ci-dessous) — défaut : activés |
 | `--inverser-armure` / `--no-inverser-armure` | échange, si l'armure comporte des altérations, le symbole de chaque hauteur altérée par l'armure avec celui de la hauteur naturelle/bécarre du même degré (voir « Inversion selon l'armure » ci-dessous) — défaut : activé |
 | `--rythme` / `--no-rythme` | présentation graphique rythmique unifiée (« mini piano-roll ») sur la ligne `Lyrics` : empilement vertical des notes simultanées, bandes haute `sol` / basse `fa` classées par portée en multi-portées (repli sur la clef en mono-portée), séparatrice pointillée uniquement lorsque les deux bandes coexistent, barres de tenue horizontales et symboles de silence (voir « Annotations visuelles sur la ligne `Lyrics` » ci-dessous) — défaut : activé. `--no-rythme` : repli sur l'affichage classique en ligne horizontale unique avec `groupe_debut`/`groupe_fin`, sans symbole de silence, sans séparatrice ni bloc Scheme d'annotations |
+| `--symboles-clef` / `--no-symboles-clef` | colore en bordeaux foncé le symbole issu d'une règle `ClefFa`/`ClefSol` et ajoute en exposant `\super` le symbole de l'autre clef lorsque les deux clefs définissent la même hauteur — défaut : activé, en modes classique et rythme. `--no-symboles-clef` rétablit le rendu historique identique (voir « Règles par clef » ci-dessous) |
 | `--no-compile` | génère le `.ly` sans compiler le PDF |
 | `--no-cache` | ignore le cache d'extraction (voir ci-dessous) |
 | `--recursif` | en mode lot sur un dossier : parcourir aussi les sous-dossiers (hors sous-dossiers cachés) |
@@ -424,6 +432,37 @@ tablature) ou clef absente. La résolution du symbole (`_resoudre_symbole`)
 donne toujours la priorité à la règle `ClefFa`/`ClefSol` de la clef active sur
 la règle générique ; `staffIndex` ne modifie pas cette résolution, mais sert au
 classement visuel des bandes décrit ci-dessous.
+
+### Symboles de clef colorés (option `symboles_clef`, activée par défaut)
+
+Lorsque le symbole principal provient d'une règle `ClefFa`/`ClefSol` et que
+l'autre clef définit aussi un symbole pour la même hauteur, le rendu
+`\lyricmode` colore le symbole courant et son exposant en bordeaux foncé avec
+`\with-color #(rgb-color 0.42 0.06 0.10)` ; le symbole de l'autre clef est placé
+après `\super` dans `\concat`. Par exemple, avec :
+
+```
+la3 = g
+ClefFa la3 = u
+ClefSol la3 = k
+```
+
+un `la3` en clef de fa produit
+`\markup \with-color #(rgb-color 0.42 0.06 0.10) \concat { "u" \super "k" }`,
+et en clef de sol
+`\markup \with-color #(rgb-color 0.42 0.06 0.10) \concat { "k" \super "u" }`.
+Le `la3` générique reste `"g"`. Si l'autre clef ne définit pas cette hauteur,
+ni couleur ni exposant ne sont ajoutés.
+
+L'option s'applique en affichage classique (`--no-rythme`) comme en mode rythme
+(`--rythme`), ainsi qu'aux groupes, ornements et notes d'agrément. Elle est
+disponible par l'API Python `symboles_clef: bool = True` sur `formater_groupe`,
+`construire_evenements`, `traiter_fichier` et `executer`, par les options CLI
+`--symboles-clef` / `--no-symboles-clef`, et par la case GUI « Symboles de clef
+colorés (autre clef en exposant) », cochée par défaut. La désactivation supprime
+uniquement la couleur et l'exposant : le rendu historique est identique. La
+priorité des règles par clef, la résolution de la clef active, l'inversion selon
+l'armure et le classement des bandes rythmiques restent inchangés.
 
 ## Installation unique LilyPond 2.26.0+ (Guile 3.0)
 
@@ -635,7 +674,10 @@ généré.
      ligne `Lyrics` (`OptionsAnnotations`, `ItemGroupe`, `ElementRythme`,
      `BarreRythme`, `SilenceRythme`, `ResultatRythme`, registre
      `REGISTRE_COUCHES`, préambule Scheme `lc-lyric-annotations-engraver`
-     entre marqueurs `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ; couche
+     entre marqueurs `% === LILYCORE_ANNOTATIONS_DEBUT/FIN ===`) ;
+     `ItemGroupe.autre_clef` et `expression_symbole_autre_clef` portent le
+     markup bordeaux foncé `rgb-color 0.42 0.06 0.10` avec l'autre clef en
+     `\super`, utilisé en modes classique et rythme ; couche
      « rythme » activée par défaut : mini piano-roll (empilement vertical
      strict sans parenthèses, pas `DY_RYTHME = 3.2`, pistes par DAG de
      composantes connexes calculées indépendamment par bande — `fa` en
@@ -675,15 +717,21 @@ généré.
      « rythme » d'`annotations_paroles.py`, lecture de `Note.staff_index`,
      classement `Note.bande` par `_classer_bandes_score`, émission de
      `\lcFaMax #<m>` sur chaque colonne et de `\lcBiBande` une seule fois
-     si les deux bandes coexistent, voir section dédiée).
+     si les deux bandes coexistent, voir section dédiée) + option
+     `symboles_clef` (défaut activé ; `--symboles-clef` /
+     `--no-symboles-clef`, symbole courant bordeaux foncé et autre clef en
+     `\super` lorsque les deux règles existent, modes classique et rythme,
+     désactivation au rendu historique identique).
 - `interface_paroles.py` : interface graphique bureau (`tkinter`/`ttk` +
   `GestionnaireDropWin32` sous Windows : `WM_DROPFILES` via
   `SetWindowSubclass` + file `queue.Queue` lue par `root.after`, zéro appel
   `_tkinter` dans le callback Win32 ; `GestionnaireDropTkinterDnD` optionnel
   hors Windows via `tkinterdnd2`, repli sans dépendance) : sélecteur intégré
   `DialogueSelection` (navigation, filtre `.ly`, dernier dossier mémorisé),
-  glisser-déposer de fichiers/dossiers, mode lot, options, rapport détaillé
-  avec position de lecture conservée, ouverture du PDF/dossier ; barre d'état
+  glisser-déposer de fichiers/dossiers, mode lot, options dont « Symboles de
+  clef colorés (autre clef en exposant) » (cochée par défaut, transmise comme
+  `symboles_clef`), rapport détaillé avec position de lecture conservée,
+  ouverture du PDF/dossier ; barre d'état
   « LilyPond 2.26.0 » / « introuvable (compilation impossible) » — aucun
   sélecteur LilyPond.
 - `lilycore_gui.bat` : unique lanceur graphique Windows (double-clic sans
@@ -727,17 +775,14 @@ généré.
     `ClefFa <hauteur> = …` / `ClefSol <hauteur> = …` (espace avant l'octave
     accepté : `do 4`).
       - `tests/test_generer_paroles.py` + `tests/test_interface_paroles.py` :
-        dernière validation N1 via `pytest lilypond/tests/` :
-        **297 passed, 2 skipped**, avec **3 échecs préexistants hors périmètre**
-        dus à des changements antérieurs de `regles.txt`. Les tests couvrent
-        notamment la colonne `staffIndex`, le classement des bandes par portée
-        (clefs d'ut et `\change Staff` compris), le repli mono-portée sur la
-        clef et l'émission unique de `\lcBiBande` lorsque les deux bandes
-        coexistent. Compilations LilyPond 2.26.0 réelles (`exit=0`) des cinq
-        exemples `allemande.ly`, `prelude2.ly`, `prelude8.ly`, `sad paven.ly`
-        et Froberger (4 mouvements), avec vérifications SVG sur `prelude2`,
-        `prelude8`, `allemande` et un cas mono-bande : la séparatrice vectorielle
-        n'est tracée que si les bandes `fa` et `sol` coexistent.
+        validation N1 du 2026-12-27 via `pytest lilypond/tests/` :
+        **304 passed, 2 skipped**, avec **3 échecs préexistants** liés à
+        `regles.txt` (non modifié). Les tests couvrent notamment le rendu
+        `la3` dans les deux sens fa/sol, la couleur et `\super`, l'absence de
+        l'autre clef, les groupes, ornements et notes d'agrément, les modes
+        classique et rythme, ainsi que la transmission CLI/GUI. Compilations
+        LilyPond 2.26.0 réelles (`exit=0`) dans les deux modes ; sortie avec
+        l'option désactivée identique à HEAD.
 - `docs/exemple/allemande.ly` + `allemande-lilycore.ly` (+ PDF) : exemple de
   référence. `docs/exemple/allemande.pdf` reste suivi malgré le `.gitignore`.
 - `.gitignore` : ignore `*.pdf`, `*.mid`, `*.midi`, `*.ps`, `__pycache__/`,

@@ -2113,12 +2113,31 @@ def _symbole(
     return symbole or _symbole_manquant(note, regles)
 
 
+def _symbole_clef_opposee(
+    source: tuple[str | None, int] | None, regles: Regles
+) -> str | None:
+    """Symbole de la clef opposée (``fa``↔``sol``) pour la même hauteur.
+
+    Renvoie ``None`` si le symbole courant ne provient pas d'une règle
+    ``ClefFa``/``ClefSol`` ou si l'autre clef ne définit aucun symbole.
+    """
+
+    if source is None:
+        return None
+    clef, midi = source
+    if clef not in ("fa", "sol"):
+        return None
+    autre = "sol" if clef == "fa" else "fa"
+    return regles.symboles_clef.get(autre, {}).get(midi)
+
+
 def _composer_groupe(
     notes: list[Note],
     regles: Regles,
     ornements: bool = True,
     accidentelles: dict[tuple[str, int, int, int], Fraction] | None = None,
     inverser_armure: bool = True,
+    symboles_clef: bool = True,
 ) -> tuple[str, list[ItemGroupe]]:
     """Compose la syllabe LilyPond d'un instant d'attaque et ses éléments ordonnés.
 
@@ -2126,6 +2145,10 @@ def _composer_groupe(
     dans l'ordre exact d'affichage, avec toutes les notes de cette hauteur
     (unissons simultanés regroupés) pour permettre aux couches d'annotations
     (ex. liaisons de tenue) d'ancrer précisément chaque symbole.
+
+    ``symboles_clef`` ajoute en exposant coloré le symbole de la clef opposée
+    lorsque la note suit une règle ``ClefFa``/``ClefSol`` et que cette autre
+    clef possède aussi un symbole.
     """
 
     if not notes:
@@ -2154,7 +2177,11 @@ def _composer_groupe(
         regle = _regle_ornement(note, regles) if ornements else None
         if regle is not None:
             cible = note_decalee(note, regle.principal, accidentelles)
-            principal = _symbole(cible, regles, inverser_armure)
+            principal, source = _resoudre_symbole(
+                cible, regles, inverser_armure
+            )
+            if principal is None:
+                principal = _symbole_manquant(cible, regles)
             suite_symboles = [
                 _symbole(
                     note_decalee(note, delta, accidentelles),
@@ -2165,18 +2192,26 @@ def _composer_groupe(
             ]
             suite = "".join(suite_symboles) if suite_symboles else None
         else:
-            principal = _symbole(note, regles, inverser_armure)
+            principal, source = _resoudre_symbole(note, regles, inverser_armure)
+            if principal is None:
+                principal = _symbole_manquant(note, regles)
             suite = None
+        autre_clef = (
+            _symbole_clef_opposee(source, regles) if symboles_clef else None
+        )
         items.append(
             ItemGroupe(
                 midi=midi,
                 principal=principal,
                 suite=suite,
                 notes=tuple(groupe_notes),
+                autre_clef=autre_clef,
             )
         )
 
-    if not any(item.suite is not None for item in items):
+    if not any(
+        item.suite is not None or item.autre_clef is not None for item in items
+    ):
         symboles = [item.principal for item in items]
         if len(symboles) == 1:
             return citer_parole(symboles[0]), items
@@ -2187,12 +2222,28 @@ def _composer_groupe(
             items,
         )
 
+    if len(items) == 1 and items[0].suite is None and items[0].autre_clef:
+        return (
+            "\\markup "
+            + ap.expression_symbole_autre_clef(
+                items[0].principal, items[0].autre_clef, citer_parole
+            ),
+            items,
+        )
+
     fragments: list[str] = []
     with_delimiteurs = len(items) > 1
     if with_delimiteurs:
         fragments.append(citer_parole(regles.groupe_debut))
     for item in items:
-        fragments.append(citer_parole(item.principal))
+        if item.autre_clef is None:
+            fragments.append(citer_parole(item.principal))
+        else:
+            fragments.append(
+                ap.expression_symbole_autre_clef(
+                    item.principal, item.autre_clef, citer_parole
+                )
+            )
         if item.suite is not None:
             fragments.append(
                 f"\\lower #0.4 \\fontsize #-3 {citer_parole(item.suite)}"
@@ -2208,6 +2259,7 @@ def formater_groupe(
     ornements: bool = True,
     accidentelles: dict[tuple[str, int, int, int], Fraction] | None = None,
     inverser_armure: bool = True,
+    symboles_clef: bool = True,
 ) -> str:
     """Transforme les hauteurs d'un instant d'attaque en syllabe LilyPond.
 
@@ -2220,6 +2272,9 @@ def formater_groupe(
     - Sinon : renvoie un markup LilyPond. Une note ornée dont la règle a une
       ``suite`` ajoute cette suite en petit exposant bas après son symbole, ex.
       ``\\markup \\concat { "(" "é" "n" \\lower #0.4 \\fontsize #-3 "gng" ")" }``.
+    - ``symboles_clef`` (défaut activé) rend en bordeaux le symbole issu d'une
+      règle ``ClefFa``/``ClefSol`` avec le symbole de l'autre clef en exposant
+      (``\\super``) quand les deux clefs définissent cette hauteur.
 
     Les unissons (même MIDI) sont dédoublonnés ici par sécurité ; l'analyse les
     signale par ailleurs.
@@ -2231,6 +2286,7 @@ def formater_groupe(
         ornements=ornements,
         accidentelles=accidentelles,
         inverser_armure=inverser_armure,
+        symboles_clef=symboles_clef,
     )
     return parole
 
@@ -2284,11 +2340,19 @@ def _graces(extraction: Extraction) -> dict[Fraction, list[tuple[Fraction, list[
 
 
 def _syllabe_agrement(
-    notes: list[Note], regles: Regles, inverser_armure: bool = True
+    notes: list[Note],
+    regles: Regles,
+    inverser_armure: bool = True,
+    symboles_clef: bool = True,
 ) -> str:
     """Syllabe d'agrément en petit exposant bas (markup LilyPond 2.24)."""
 
-    texte = formater_groupe(notes, regles, inverser_armure=inverser_armure)
+    texte = formater_groupe(
+        notes,
+        regles,
+        inverser_armure=inverser_armure,
+        symboles_clef=symboles_clef,
+    )
     corps = texte[len("\\markup "):] if texte.startswith("\\markup ") else texte
     return f"\\markup {{ \\lower #0.4 \\fontsize #-3 {corps} }}"
 
@@ -2317,6 +2381,7 @@ def _formater_graces(
     regles: Regles,
     agrements: bool,
     inverser_armure: bool,
+    symboles_clef: bool = True,
 ) -> str | None:
     """Préfixe ``\\grace { ... }`` d'un instant, aligné sur la durée réelle.
 
@@ -2343,7 +2408,9 @@ def _formater_graces(
         duree = suivant - decalage
         if duree <= 0:
             continue
-        syllabe = _syllabe_agrement(notes, regles, inverser_armure)
+        syllabe = _syllabe_agrement(
+            notes, regles, inverser_armure, symboles_clef
+        )
         tokens.append(f"{syllabe}{formater_duree(duree)}")
     if not tokens:
         return None
@@ -2389,6 +2456,7 @@ def construire_evenements(
     inverser_armure: bool = True,
     rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
+    symboles_clef: bool = True,
 ) -> tuple[list[Evenement], Fraction]:
     """Construit la séquence temporelle des paroles et des silences.
 
@@ -2409,6 +2477,10 @@ def construire_evenements(
     tenue et symboles de silence). Désactivé (``--no-rythme``), le rendu
     classique en ligne horizontale unique avec parenthèses est conservé et
     aucun marqueur d'annotation n'est ajouté.
+
+    ``symboles_clef`` (défaut activé) colore en bordeaux le symbole issu d'une
+    règle ``ClefFa``/``ClefSol`` et affiche en exposant le symbole de l'autre
+    clef lorsque celle-ci en définit aussi un.
     """
 
     opts = (
@@ -2445,6 +2517,7 @@ def construire_evenements(
                 extraction.notes, attaque.moment
             ),
             inverser_armure=inverser_armure,
+            symboles_clef=symboles_clef,
         )
         compositions_par_moment[attaque.moment] = (parole, items)
         attaques_items.append((attaque.moment, items))
@@ -2557,7 +2630,11 @@ def construire_evenements(
         if fin <= debut:
             continue
         prefixe_grace = _formater_graces(
-            graces.get(debut, []), regles, agrements, inverser_armure
+            graces.get(debut, []),
+            regles,
+            agrements,
+            inverser_armure,
+            symboles_clef,
         )
         ann = AnnotationColonne()
         for barre in fins_barres.get(debut, ()):
@@ -4516,6 +4593,7 @@ def traiter_fichier(
     inverser_armure: bool = True,
     rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
+    symboles_clef: bool = True,
 ) -> ResultatExecution:
     """Pipeline complet d'une partition, sans imprimer sur stdout/stderr.
 
@@ -4566,6 +4644,7 @@ def traiter_fichier(
                 ornements=ornements,
                 inverser_armure=inverser_armure,
                 options_annotations=opts_ann,
+                symboles_clef=symboles_clef,
             )
             details.append((nom, mouvement, evenements_m, fin_m))
             blocs.append((nom, rendre_paroles(evenements_m, mouvement, nom)))
@@ -4631,6 +4710,7 @@ def executer(
     inverser_armure: bool = True,
     rythme: bool = True,
     options_annotations: OptionsAnnotations | None = None,
+    symboles_clef: bool = True,
 ) -> int:
     """Pipeline complet ; renvoie le code de sortie (0 succès, 1 compilation, 2 erreur)."""
 
@@ -4647,6 +4727,7 @@ def executer(
         inverser_armure=inverser_armure,
         rythme=rythme,
         options_annotations=options_annotations,
+        symboles_clef=symboles_clef,
     )
     if resultat.rapport:
         print(resultat.rapport)
@@ -4836,6 +4917,12 @@ def main(argv: list[str] | None = None) -> int:
         help="afficher les indications rythmiques (pistes et barres) sur la ligne de paroles (défaut : activé)",
     )
     parseur.add_argument(
+        "--symboles-clef",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="colorer les symboles issus de ClefFa/ClefSol et afficher en exposant le symbole de l'autre clef (défaut : activé)",
+    )
+    parseur.add_argument(
         "--recursif",
         action="store_true",
         help="pour un dossier : inclure les sous-dossiers",
@@ -4857,6 +4944,7 @@ def main(argv: list[str] | None = None) -> int:
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
             rythme=args.rythme,
+            symboles_clef=args.symboles_clef,
         )
 
     if args.sortie is not None:
@@ -4896,6 +4984,7 @@ def main(argv: list[str] | None = None) -> int:
             ornements=args.ornements,
             inverser_armure=args.inverser_armure,
             rythme=args.rythme,
+            symboles_clef=args.symboles_clef,
         )
         if resultat.rapport:
             print(resultat.rapport)
